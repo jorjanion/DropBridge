@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-11-29
+
+### Fixed
+* Updated the official iCloud Apple Shortcut link (`DEFAULT_SHORTCUT_ICLOUD_URL` in `src/server/routes_setup.rs` and `resources/shortcut/README.md`) to the renamed **Drop Bridge** shortcut, resolving the `"Drop Bridge" is not found` and `"Location not found"` pairing errors on iOS (resolves GitHub Issue #5).
+* Redirected root path `/` to `/setup` while preserving `token`, `lang`, and `host` query parameters (`src/server/routes_setup.rs`).
+* Implemented the native GTK3 pairing window on Linux (`src/ui.rs`).
+
+### Changed
+* Updated README screenshots to reflect Drop Bridge v1.2.2 UI and iOS setup flow.
+
 ## [1.2.1] - 2026-11-28
 
 ### Fixed
