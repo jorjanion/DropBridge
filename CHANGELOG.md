@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-11-29
+
+### Fixed
+* Updated the official iCloud Apple Shortcut link (`DEFAULT_SHORTCUT_ICLOUD_URL` in `src/server/routes_setup.rs` and `resources/shortcut/README.md`) to the updated **Drop Bridge** shortcut that guards the setup payload check against photo inputs, preventing the raw EXIF/TIFF metadata `"Choose Item"` picker from interrupting or blocking iOS Share Sheet transfers (resolves GitHub Issue #7).
+
 ## [1.2.2] - 2026-11-29
 
 ### Fixed
