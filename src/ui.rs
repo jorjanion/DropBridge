@@ -761,8 +761,11 @@ pub mod win_ui {
         if gtk::is_initialized_main_thread() {
             f();
         } else {
+            let mut task = Some(f);
             gtk::glib::idle_add(move || {
-                f();
+                if let Some(func) = task.take() {
+                    func();
+                }
                 gtk::glib::ControlFlow::Break
             });
         }
