@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub const DEFAULT_SHORTCUT_ICLOUD_URL: &str =
-    "https://www.icloud.com/shortcuts/406580108b4e44a48674eb1087bcc9c6";
+    "https://www.icloud.com/shortcuts/17b7aea3dd584ad683688e0204ac2dec";
 
 #[derive(Deserialize)]
 pub struct SetupQuery {

@@ -3,7 +3,7 @@
 Este directorio contiene la especificación y guía de integración del **Atajo oficial de iOS / iPadOS** para conectar directamente con el daemon de Drop Bridge.
 
 ### 📥 Enlace oficial de instalación (iCloud):
-👉 **[Instalar Atajo Drop Bridge en iPhone / iPad](https://www.icloud.com/shortcuts/406580108b4e44a48674eb1087bcc9c6)**
+👉 **[Instalar Atajo Drop Bridge en iPhone / iPad](https://www.icloud.com/shortcuts/17b7aea3dd584ad683688e0204ac2dec)**
 
 ## 📱 Modos de Uso en iOS / iPadOS
 
