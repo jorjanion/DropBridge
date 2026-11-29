@@ -62,7 +62,7 @@ Instead of requiring an App Store download or sending your personal files throug
 * **Automatic Updates**: Silent background updater keeps you on the latest version.
 
 <p align="center">
-  <img src="assets/screenshots/tray-menus.png" width="620" alt="System Tray Menu and Settings" />
+  <img src="assets/screenshots/tray-menus.png" width="260" alt="System Tray Menu and Settings" />
 </p>
 
 ---
