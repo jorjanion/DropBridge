@@ -248,7 +248,7 @@ mod tests {
             download_dir: PathBuf::from("C:/test_downloads"),
             auto_update: true,
             autostart: false,
-            shortcut_url: Some("https://www.icloud.com/shortcuts/17b7aea3dd584ad683688e0204ac2dec".to_string()),
+            shortcut_url: Some("https://www.icloud.com/shortcuts/fec06d32321c4284b96f76457f296206".to_string()),
             notifications_enabled: true,
             play_sound: true,
             open_folder_on_receive: false,
