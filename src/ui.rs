@@ -672,7 +672,362 @@ pub mod win_ui {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub mod win_ui {
+    use crate::clipboard::ClipboardManager;
+    use crate::config::AppConfig;
+    use crate::notification::NotificationManager;
+    use crate::qr::QrManager;
+    use gtk::gdk_pixbuf::PixbufLoader;
+    use gtk::gdk_pixbuf::prelude::*;
+    use gtk::prelude::*;
+    use std::cell::RefCell;
+    use std::sync::{Arc, OnceLock};
+    use tokio::sync::RwLock;
+    use tracing::error;
+
+    static CONFIG_STATE: OnceLock<Arc<RwLock<AppConfig>>> = OnceLock::new();
+
+    const LINUX_CSS: &str = r#"
+        window.dropbridge-window {
+            background-color: #0f172a;
+        }
+        .dropbridge-title {
+            color: #f8fafc;
+            font-size: 20px;
+            font-weight: 700;
+        }
+        .dropbridge-status {
+            color: #10b981;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        .dropbridge-muted {
+            color: #94a3b8;
+            font-size: 12px;
+        }
+        .dropbridge-tip {
+            color: #f8fafc;
+            font-size: 13px;
+        }
+        .dropbridge-qr-box {
+            background-color: #ffffff;
+            border-radius: 8px;
+            padding: 12px;
+        }
+        .dropbridge-url {
+            color: #94a3b8;
+            font-size: 11px;
+        }
+        button.dropbridge-btn {
+            background-image: none;
+            background-color: #1e293b;
+            color: #f8fafc;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 8px 12px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        button.dropbridge-btn:hover {
+            background-color: #334155;
+        }
+    "#;
+
+    struct LinuxUiWidgets {
+        window: gtk::Window,
+        title_label: gtk::Label,
+        status_label: gtk::Label,
+        host_label: gtk::Label,
+        scan_tip_label: gtk::Label,
+        qr_image: gtk::Image,
+        url_label: gtk::Label,
+        footer_label: gtk::Label,
+        btn_downloads: gtk::Button,
+        btn_token: gtk::Button,
+        btn_browser: gtk::Button,
+        btn_minimize: gtk::Button,
+        last_pairing_url: String,
+    }
+
+    thread_local! {
+        static GTK_UI: RefCell<Option<LinuxUiWidgets>> = const { RefCell::new(None) };
+    }
+
+    fn run_on_gtk_thread<F: FnOnce() + Send + 'static>(f: F) {
+        if !gtk::is_initialized() {
+            return;
+        }
+        if gtk::is_initialized_main_thread() {
+            f();
+        } else {
+            gtk::glib::idle_add(move || {
+                f();
+                gtk::glib::ControlFlow::Break
+            });
+        }
+    }
+
+    fn build_linux_ui() -> LinuxUiWidgets {
+        let provider = gtk::CssProvider::new();
+        if let Err(e) = provider.load_from_data(LINUX_CSS.as_bytes()) {
+            error!("Failed to load GTK CSS: {}", e);
+        } else if let Some(screen) = gtk::gdk::Screen::default() {
+            gtk::StyleContext::add_provider_for_screen(
+                &screen,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+        }
+
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        window.set_title("Drop Bridge");
+        window.set_default_size(420, 560);
+        window.set_resizable(false);
+        window.set_position(gtk::WindowPosition::Center);
+        window.style_context().add_class("dropbridge-window");
+
+        // Hide to tray instead of destroying the window when closed
+        window.connect_delete_event(|win, _| {
+            win.hide();
+            gtk::glib::Propagation::Stop
+        });
+
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        root.set_margin_top(24);
+        root.set_margin_bottom(20);
+        root.set_margin_start(28);
+        root.set_margin_end(28);
+
+        let title_label = gtk::Label::new(None);
+        title_label.set_halign(gtk::Align::Start);
+        title_label.style_context().add_class("dropbridge-title");
+
+        let status_label = gtk::Label::new(None);
+        status_label.set_halign(gtk::Align::Start);
+        status_label.style_context().add_class("dropbridge-status");
+
+        let host_label = gtk::Label::new(None);
+        host_label.set_halign(gtk::Align::Start);
+        host_label.style_context().add_class("dropbridge-muted");
+
+        let scan_tip_label = gtk::Label::new(None);
+        scan_tip_label.set_halign(gtk::Align::Start);
+        scan_tip_label.set_line_wrap(true);
+        scan_tip_label.set_margin_top(6);
+        scan_tip_label.style_context().add_class("dropbridge-tip");
+
+        let qr_image = gtk::Image::new();
+        let qr_box = gtk::EventBox::new();
+        qr_box.set_halign(gtk::Align::Center);
+        qr_box.set_margin_top(8);
+        qr_box.set_margin_bottom(4);
+        qr_box.style_context().add_class("dropbridge-qr-box");
+        qr_box.add(&qr_image);
+
+        let url_label = gtk::Label::new(None);
+        url_label.set_halign(gtk::Align::Center);
+        url_label.set_selectable(true);
+        url_label.set_line_wrap(true);
+        url_label.set_max_width_chars(46);
+        url_label.style_context().add_class("dropbridge-url");
+
+        let row1 = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row1.set_homogeneous(true);
+        row1.set_margin_top(8);
+        let btn_downloads = gtk::Button::with_label("");
+        btn_downloads.style_context().add_class("dropbridge-btn");
+        let btn_token = gtk::Button::with_label("");
+        btn_token.style_context().add_class("dropbridge-btn");
+        row1.pack_start(&btn_downloads, true, true, 0);
+        row1.pack_start(&btn_token, true, true, 0);
+
+        let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row2.set_homogeneous(true);
+        let btn_browser = gtk::Button::with_label("");
+        btn_browser.style_context().add_class("dropbridge-btn");
+        let btn_minimize = gtk::Button::with_label("");
+        btn_minimize.style_context().add_class("dropbridge-btn");
+        row2.pack_start(&btn_browser, true, true, 0);
+        row2.pack_start(&btn_minimize, true, true, 0);
+
+        let footer_label = gtk::Label::new(None);
+        footer_label.set_halign(gtk::Align::Center);
+        footer_label.set_margin_top(6);
+        footer_label.style_context().add_class("dropbridge-muted");
+
+        root.pack_start(&title_label, false, false, 0);
+        root.pack_start(&status_label, false, false, 0);
+        root.pack_start(&host_label, false, false, 0);
+        root.pack_start(&scan_tip_label, false, false, 0);
+        root.pack_start(&qr_box, false, false, 0);
+        root.pack_start(&url_label, false, false, 0);
+        root.pack_start(&row1, false, false, 0);
+        root.pack_start(&row2, false, false, 0);
+        root.pack_start(&footer_label, false, false, 0);
+
+        window.add(&root);
+
+        btn_downloads.connect_clicked(|_| {
+            if let Some(cfg) = CONFIG_STATE.get() {
+                let conf = cfg.blocking_read();
+                NotificationManager::open_directory(&conf.download_dir);
+            }
+        });
+
+        btn_token.connect_clicked(|_| {
+            if let Some(cfg) = CONFIG_STATE.get() {
+                let conf = cfg.blocking_read();
+                if let Err(e) = ClipboardManager::set_text(&conf.token) {
+                    error!("Failed to copy token: {}", e);
+                } else {
+                    let strings = crate::i18n::t(conf.language);
+                    NotificationManager::notify_message(strings.ui_title, strings.token_copied);
+                }
+            }
+        });
+
+        btn_browser.connect_clicked(|_| {
+            if let Some(cfg) = CONFIG_STATE.get() {
+                let conf = cfg.blocking_read();
+                let host = conf.resolve_primary_host();
+                let url = QrManager::pairing_url(&host, conf.port, &conf.token);
+                NotificationManager::open_directory(&std::path::PathBuf::from(&url));
+            }
+        });
+
+        let win_weak = window.downgrade();
+        btn_minimize.connect_clicked(move |_| {
+            if let Some(win) = win_weak.upgrade() {
+                win.hide();
+            }
+        });
+
+        LinuxUiWidgets {
+            window,
+            title_label,
+            status_label,
+            host_label,
+            scan_tip_label,
+            qr_image,
+            url_label,
+            footer_label,
+            btn_downloads,
+            btn_token,
+            btn_browser,
+            btn_minimize,
+            last_pairing_url: String::new(),
+        }
+    }
+
+    fn sync_ui_content(ui: &mut LinuxUiWidgets, force_qr: bool) {
+        let Some(cfg) = CONFIG_STATE.get() else {
+            return;
+        };
+        let conf = cfg.blocking_read();
+        let strings = crate::i18n::t(conf.language);
+        let primary_host = conf.resolve_primary_host();
+        let pair_url = QrManager::pairing_url(&primary_host, conf.port, &conf.token);
+        let port = conf.port;
+        drop(conf);
+
+        ui.window.set_title(strings.ui_title);
+        ui.title_label
+            .set_text(&format!("{} v{}", strings.ui_title, env!("CARGO_PKG_VERSION")));
+        ui.status_label.set_text(strings.ui_status_online);
+
+        let badge = if primary_host.starts_with("100.") || primary_host.contains(".ts.net") {
+            " (Tailscale)"
+        } else {
+            ""
+        };
+        ui.host_label
+            .set_text(&format!("{} {}:{}{}", strings.ui_host_prefix, primary_host, port, badge));
+        ui.scan_tip_label.set_text(strings.ui_scan_tip);
+        ui.url_label.set_text(&pair_url);
+        ui.footer_label.set_text(strings.ui_footer_hint);
+
+        ui.btn_downloads.set_label(strings.ui_btn_downloads);
+        ui.btn_token.set_label(strings.ui_btn_token);
+        ui.btn_browser.set_label(strings.ui_btn_browser);
+        ui.btn_minimize.set_label(strings.ui_btn_minimize);
+
+        if force_qr || ui.last_pairing_url != pair_url {
+            match QrManager::render_png(&pair_url, 240) {
+                Ok(png_bytes) => {
+                    let loader = PixbufLoader::new();
+                    if let Err(e) = loader.write(&png_bytes).and_then(|_| loader.close()) {
+                        error!("Failed to decode QR PNG for GTK window: {}", e);
+                    } else if let Some(pixbuf) = loader.pixbuf() {
+                        ui.qr_image.set_from_pixbuf(Some(&pixbuf));
+                        ui.last_pairing_url = pair_url;
+                    }
+                }
+                Err(e) => error!("Failed to render QR PNG: {}", e),
+            }
+        }
+    }
+
+    pub fn start_ui_thread(config: Arc<RwLock<AppConfig>>) {
+        let _ = CONFIG_STATE.set(config);
+    }
+
+    pub fn show_window() {
+        run_on_gtk_thread(|| {
+            GTK_UI.with(|cell| {
+                let mut slot = cell.borrow_mut();
+                let force_qr = slot.is_none();
+                let ui = slot.get_or_insert_with(build_linux_ui);
+                sync_ui_content(ui, force_qr);
+                ui.window.show_all();
+                ui.window.deiconify();
+                ui.window.present();
+            });
+        });
+    }
+
+    pub fn hide_window() {
+        run_on_gtk_thread(|| {
+            GTK_UI.with(|cell| {
+                if let Some(ui) = cell.borrow().as_ref() {
+                    ui.window.hide();
+                }
+            });
+        });
+    }
+
+    pub fn close_window() {
+        run_on_gtk_thread(|| {
+            GTK_UI.with(|cell| {
+                if let Some(ui) = cell.borrow_mut().take() {
+                    ui.window.close();
+                }
+            });
+        });
+    }
+
+    pub fn update_language() {
+        run_on_gtk_thread(|| {
+            GTK_UI.with(|cell| {
+                if let Some(ui) = cell.borrow_mut().as_mut() {
+                    sync_ui_content(ui, false);
+                }
+            });
+        });
+    }
+
+    pub fn refresh_pairing_state() {
+        run_on_gtk_thread(|| {
+            GTK_UI.with(|cell| {
+                if let Some(ui) = cell.borrow_mut().as_mut() {
+                    sync_ui_content(ui, false);
+                }
+            });
+        });
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 pub mod win_ui {
     use crate::config::AppConfig;
     use std::sync::Arc;
