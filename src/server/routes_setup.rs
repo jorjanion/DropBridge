@@ -4,7 +4,7 @@ use axum::{
     Json,
     extract::{Query, State},
     http::{StatusCode, header},
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -457,4 +457,83 @@ pub async fn shortcut_download_handler() -> impl IntoResponse {
         ],
         bytes.as_slice(),
     )
+}
+
+/// Redirects `GET /` (with optional setup query parameters) to `/setup`.
+pub async fn root_redirect_handler(Query(query): Query<SetupQuery>) -> Redirect {
+    let mut params = Vec::new();
+    if let Some(t) = query.token.filter(|v| !v.is_empty()) {
+        params.push(format!("token={}", urlencoding::encode(&t)));
+    }
+    if let Some(l) = query.lang.filter(|v| !v.is_empty()) {
+        params.push(format!("lang={}", urlencoding::encode(&l)));
+    }
+    if let Some(h) = query.host.filter(|v| !v.is_empty()) {
+        params.push(format!("host={}", urlencoding::encode(&h)));
+    }
+
+    let target = if params.is_empty() {
+        "/setup".to_string()
+    } else {
+        format!("/setup?{}", params.join("&"))
+    };
+    Redirect::temporary(&target)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::AppConfig;
+    use crate::server::{AppState, create_router};
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode, header},
+    };
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn test_root_redirects_to_setup_preserving_token() {
+        let conf = AppConfig {
+            device_name: "TestPC".to_string(),
+            port: 53317,
+            token: "my_secret_123".to_string(),
+            download_dir: std::path::PathBuf::from("./downloads"),
+            auto_update: false,
+            autostart: false,
+            shortcut_url: None,
+            notifications_enabled: true,
+            play_sound: true,
+            open_folder_on_receive: false,
+            clipboard_sync: true,
+            language: crate::i18n::Language::En,
+            custom_host: None,
+            quickshare_enabled: true,
+            quickshare_visibility: crate::config::QuickShareVisibility::Visible,
+            quickshare_auto_accept: false,
+        };
+        let (state, _) = AppState::new(conf);
+        let app = create_router(state);
+
+        let res = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(res.headers().get(header::LOCATION).unwrap(), "/setup");
+
+        let res_with_token = app
+            .oneshot(
+                Request::builder()
+                    .uri("/?token=my_secret_123")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_with_token.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(
+            res_with_token.headers().get(header::LOCATION).unwrap(),
+            "/setup?token=my_secret_123"
+        );
+    }
 }

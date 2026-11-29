@@ -54,6 +54,7 @@ pub fn create_router(state: AppState) -> Router {
 
     // Public routes (no auth required)
     let public_routes = Router::new()
+        .route("/", get(routes_setup::root_redirect_handler))
         .route("/api/v1/ping", get(routes_ping::ping_handler))
         .route("/setup", get(routes_setup::setup_page_handler))
         .route("/setup/pair-url", get(routes_setup::pair_url_handler))
