@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 * Auto-updater now restarts DropBridge automatically (minimized to the system tray) after a successful background update once the app has been idle for at least 5 minutes, preventing repeated hourly re-downloads (`src/updater.rs`, `src/server/mod.rs`, `src/main.rs`).
 
+### Changed
+* Added debug tracing for Quick Share transfer states and consent prompts (`src/quickshare/mod.rs`).
+
 ## [1.2.4] - 2026-11-30
 
 ### Fixed
