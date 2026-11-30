@@ -7,6 +7,7 @@ pub mod routes_upload;
 use crate::config::AppConfig;
 use axum::{
     Router,
+    extract::DefaultBodyLimit,
     middleware::from_fn_with_state,
     routing::{get, post},
 };
@@ -66,7 +67,10 @@ pub fn create_router(state: AppState) -> Router {
 
     // Protected API routes (Bearer token required)
     let protected_routes = Router::new()
-        .route("/api/v1/upload", post(routes_upload::upload_handler))
+        .route(
+            "/api/v1/upload",
+            post(routes_upload::upload_handler).layer(DefaultBodyLimit::disable()),
+        )
         .route(
             "/api/v1/clipboard",
             post(routes_clipboard::set_clipboard_handler)

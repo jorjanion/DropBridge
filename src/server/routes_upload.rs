@@ -186,4 +186,71 @@ mod tests {
         let resolved = resolve_unique_path(&temp_dir, &unique_name);
         assert_eq!(resolved, temp_dir.join(&unique_name));
     }
+
+    #[tokio::test]
+    async fn test_upload_allows_files_larger_than_2mb() {
+        use crate::config::{AppConfig, QuickShareVisibility};
+        use crate::i18n::Language;
+        use crate::server::{AppState, create_router};
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode, header};
+        use tower::ServiceExt;
+
+        let temp_dir = std::env::temp_dir().join(format!("drop_bridge_test_{}", rand::random::<u32>()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let config = AppConfig {
+            device_name: "TestPC".to_string(),
+            port: 53317,
+            token: "secret123".to_string(),
+            download_dir: temp_dir.clone(),
+            auto_update: false,
+            autostart: false,
+            shortcut_url: None,
+            notifications_enabled: false,
+            play_sound: false,
+            open_folder_on_receive: false,
+            clipboard_sync: false,
+            language: Language::En,
+            custom_host: None,
+            quickshare_enabled: false,
+            quickshare_visibility: QuickShareVisibility::Invisible,
+            quickshare_auto_accept: false,
+        };
+
+        let (state, _rx) = AppState::new(config);
+        let router = create_router(state);
+
+        let boundary = "----DropBridgeTestBoundary";
+        let payload_size = 3 * 1024 * 1024; // 3 MB (> Axum's 2 MB default limit)
+        let mut body = Vec::new();
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"large_photo.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend(std::iter::repeat_n(b'a', payload_size));
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/upload")
+            .header(header::AUTHORIZATION, "Bearer secret123")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(body))
+            .unwrap();
+
+        let resp = router.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let saved_path = temp_dir.join("large_photo.jpg");
+        assert!(saved_path.exists());
+        assert_eq!(std::fs::metadata(&saved_path).unwrap().len(), payload_size as u64);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }
