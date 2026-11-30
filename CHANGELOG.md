@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-11-30
+
+### Fixed
+* Disabled Axum's default 2 MB body size limit on `/api/v1/upload` (`src/server/mod.rs`) so photos and files larger than 2 MB can be uploaded without being rejected with `413 Payload Too Large`.
+
+### Changed
+* Autostart entries on Windows and Linux now launch DropBridge with `--minimized` (`src/autostart.rs`, `src/main.rs`, `src/ui.rs`), starting quietly in the system tray instead of opening the QR pairing window on system startup.
+
 ## [1.2.3] - 2026-11-29
 
 ### Fixed
