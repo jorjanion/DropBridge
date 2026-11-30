@@ -46,9 +46,9 @@ pub mod win_ui {
 
     static GLOBAL_STATE: OnceLock<UiState> = OnceLock::new();
 
-    pub fn start_ui_thread(config: Arc<RwLock<AppConfig>>) {
+    pub fn start_ui_thread(config: Arc<RwLock<AppConfig>>, start_minimized: bool) {
         std::thread::spawn(move || {
-            if let Err(e) = run_ui_window(config) {
+            if let Err(e) = run_ui_window(config, start_minimized) {
                 error!("UI Window error: {}", e);
             }
         });
@@ -146,6 +146,7 @@ pub mod win_ui {
 
     fn run_ui_window(
         config: Arc<RwLock<AppConfig>>,
+        start_minimized: bool,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let conf = config.blocking_read();
         let local_ip_str = conf.resolve_primary_host();
@@ -308,8 +309,10 @@ pub mod win_ui {
 
             WINDOW_HWND.store(hwnd as *mut _, Ordering::SeqCst);
 
-            // Start initially visible so the user immediately sees the interface
-            ShowWindow(hwnd, SW_SHOWNORMAL);
+            // Start initially visible on manual launch, or hidden in tray on --minimized
+            if !start_minimized {
+                ShowWindow(hwnd, SW_SHOWNORMAL);
+            }
 
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -971,7 +974,7 @@ pub mod win_ui {
         }
     }
 
-    pub fn start_ui_thread(config: Arc<RwLock<AppConfig>>) {
+    pub fn start_ui_thread(config: Arc<RwLock<AppConfig>>, _start_minimized: bool) {
         let _ = CONFIG_STATE.set(config);
     }
 
@@ -1036,7 +1039,7 @@ pub mod win_ui {
     use std::sync::Arc;
     use tokio::sync::RwLock;
 
-    pub fn start_ui_thread(_config: Arc<RwLock<AppConfig>>) {}
+    pub fn start_ui_thread(_config: Arc<RwLock<AppConfig>>, _start_minimized: bool) {}
     pub fn show_window() {}
     pub fn hide_window() {}
     pub fn close_window() {}

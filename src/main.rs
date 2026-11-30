@@ -138,8 +138,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let config_arc = state.config.clone();
 
-    // Start Native UI Window thread (starts visible, minimizes to tray on close)
-    win_ui::start_ui_thread(config_arc.clone());
+    // Sync autostart command if enabled (ensures --minimized flag is present)
+    if AutostartManager::is_enabled() {
+        let _ = AutostartManager::set_enabled(true);
+    }
+
+    let start_minimized = std::env::args().any(|arg| arg == "--minimized");
+
+    // Start Native UI Window thread (starts visible unless launched with --minimized)
+    win_ui::start_ui_thread(config_arc.clone(), start_minimized);
 
     // Set up System Tray & command channel
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<TrayCommand>(32);

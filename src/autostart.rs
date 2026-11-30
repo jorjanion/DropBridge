@@ -91,7 +91,7 @@ impl AutostartManager {
 
             let result = if enabled {
                 let exe_path = Self::current_exe_path()?;
-                let exe_str = format!("\"{}\"", exe_path.to_string_lossy());
+                let exe_str = format!("\"{}\" --minimized", exe_path.to_string_lossy());
                 let exe_wide: Vec<u16> = OsStr::new(&exe_str)
                     .encode_wide()
                     .chain(std::iter::once(0))
@@ -151,7 +151,7 @@ impl AutostartManager {
                 .map_err(|e| format!("Failed to create autostart directory: {}", e))?;
             let exe_path = Self::current_exe_path()?;
             let content = format!(
-                "[Desktop Entry]\nType=Application\nName=Drop Bridge\nExec=\"{}\"\nTerminal=false\n",
+                "[Desktop Entry]\nType=Application\nName=Drop Bridge\nExec=\"{}\" --minimized\nTerminal=false\n",
                 exe_path.to_string_lossy()
             );
             std::fs::write(&desktop_file, content)
