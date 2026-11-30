@@ -42,6 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Clean up residual binaries from previous hot-swap updates
     AutoUpdater::cleanup_old_binaries();
+    AutoUpdater::record_activity();
 
     // Load or initialize persistent configuration
     let config = AppConfig::load_or_create()?;
@@ -64,9 +65,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (state, mut event_rx) = AppState::new(config.clone());
     let router = create_router(state.clone());
 
-    // Spawn server background task
+    // Spawn server background task (retry briefly on AddrInUse during auto-update restart)
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let mut attempts = 0;
+    let listener = loop {
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(l) => break l,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempts < 10 => {
+                attempts += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
     info!("HTTP Server listening on http://0.0.0.0:{}", port);
 
     tokio::spawn(async move {
@@ -79,6 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let config_events = state.config.clone();
     tokio::spawn(async move {
         while let Ok(event) = event_rx.recv().await {
+            AutoUpdater::record_activity();
             let conf = config_events.read().await;
             match event {
                 ServerEvent::FileReceived {
@@ -156,6 +168,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Main event loop handling system tray commands
     while let Some(cmd) = cmd_rx.recv().await {
+        if !matches!(cmd, TrayCommand::Exit) {
+            AutoUpdater::record_activity();
+        }
         match cmd {
             TrayCommand::PairDevice => {
                 let conf = config_arc.read().await;

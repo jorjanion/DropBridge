@@ -5,12 +5,18 @@ use semver::Version;
 use serde::Deserialize;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
 const REPO_OWNER: &str = "jorjanion";
 const REPO_NAME: &str = "DropBridge";
 const USER_AGENT: &str = "DropBridge-Updater/0.1.0";
+const IDLE_RESTART_SECS: u64 = 300; // 5 minutes
+
+static LAST_ACTIVITY_EPOCH_SECS: AtomicU64 = AtomicU64::new(0);
+static UPDATE_PENDING_RESTART: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Deserialize)]
 pub struct GitHubRelease {
@@ -31,6 +37,27 @@ pub struct GitHubAsset {
 pub struct AutoUpdater;
 
 impl AutoUpdater {
+    fn now_epoch_secs() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+
+    /// Records user or network activity to defer auto-restart while active
+    pub fn record_activity() {
+        LAST_ACTIVITY_EPOCH_SECS.store(Self::now_epoch_secs(), Ordering::SeqCst);
+    }
+
+    /// Returns true if no activity has been recorded in the last `idle_secs` seconds
+    pub fn is_idle_for(idle_secs: u64) -> bool {
+        let last = LAST_ACTIVITY_EPOCH_SECS.load(Ordering::SeqCst);
+        if last == 0 {
+            return true;
+        }
+        Self::now_epoch_secs().saturating_sub(last) >= idle_secs
+    }
+
     /// Compares two version strings (handles optional 'v' prefix)
     pub fn is_newer(current: &str, remote: &str) -> bool {
         let clean_cur = current.trim_start_matches('v');
@@ -42,21 +69,27 @@ impl AutoUpdater {
         }
     }
 
-    /// Cleans up any leftover .old.exe or .part files from previous updates
+    /// Cleans up any leftover .old.exe or .new files from previous updates
     pub fn cleanup_old_binaries() {
         if let Ok(exe_path) = std::env::current_exe()
             && let Some(parent) = exe_path.parent()
         {
-            let old_bin = parent.join(format!(
-                "{}.old.exe",
-                exe_path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("drop-bridge")
-            ));
+            let stem = exe_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("drop-bridge");
+            let old_bin = parent.join(format!("{}.old.exe", stem));
             if old_bin.exists() {
                 let _ = std::fs::remove_file(old_bin);
                 info!("Cleaned up old binary file from previous update");
+            }
+            let new_bin_exe = parent.join(format!("{}.new.exe", stem));
+            if new_bin_exe.exists() {
+                let _ = std::fs::remove_file(new_bin_exe);
+            }
+            let new_bin = parent.join(format!("{}.new", stem));
+            if new_bin.exists() {
+                let _ = std::fs::remove_file(new_bin);
             }
         }
     }
@@ -149,6 +182,11 @@ impl AutoUpdater {
 
     /// Checks for updates and performs hot-swap replacement if a newer version exists
     pub async fn check_and_update(notify_if_latest: bool, lang: Language) {
+        if UPDATE_PENDING_RESTART.load(Ordering::SeqCst) {
+            info!("Update already applied and waiting for idle restart; skipping check.");
+            return;
+        }
+
         let strings = crate::i18n::t(lang);
         info!("Checking for updates on GitHub...");
         let current_version = env!("CARGO_PKG_VERSION");
@@ -223,6 +261,7 @@ impl AutoUpdater {
             info!("Found downloadable asset: {}", asset.name);
             match Self::download_and_apply(&asset.browser_download_url).await {
                 Ok(_) => {
+                    UPDATE_PENDING_RESTART.store(true, Ordering::SeqCst);
                     info!(
                         "Drop Bridge was silently updated to {} via GitHub",
                         release.tag_name
@@ -231,6 +270,10 @@ impl AutoUpdater {
                         .update_silent_done_fmt
                         .replace("{}", &release.tag_name);
                     NotificationManager::notify_message(strings.ui_title, &msg);
+
+                    tokio::spawn(async move {
+                        Self::restart_when_idle().await;
+                    });
                 }
                 Err(e) => {
                     error!("Failed to apply update: {}", e);
@@ -336,6 +379,32 @@ impl AutoUpdater {
         }
     }
 
+    /// Waits until the app has been idle for IDLE_RESTART_SECS, then restarts into the updated binary
+    async fn restart_when_idle() {
+        while !Self::is_idle_for(IDLE_RESTART_SECS) {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        }
+
+        info!("App has been idle for {}s. Restarting into updated binary...", IDLE_RESTART_SECS);
+        if let Err(e) = Self::spawn_updated_process() {
+            error!("Failed to launch updated binary for restart: {}", e);
+            return;
+        }
+
+        crate::ui::win_ui::close_window();
+        std::process::exit(0);
+    }
+
+    /// Launches the updated executable minimized to the system tray
+    fn spawn_updated_process() -> Result<(), String> {
+        let exe_path = crate::autostart::AutostartManager::current_exe_path()?;
+        let mut cmd = std::process::Command::new(&exe_path);
+        cmd.arg("--minimized");
+        cmd.spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Failed to spawn {}: {}", exe_path.display(), e))
+    }
+
     /// Spawns periodic silent background update check loop
     pub fn spawn_background_checker(config: Arc<RwLock<AppConfig>>) {
         tokio::spawn(async move {
@@ -379,5 +448,12 @@ mod tests {
         assert!(!AutoUpdater::is_newer("0.2.0", "0.1.0"));
         assert!(!AutoUpdater::is_newer("1.0.0", "1.0.0"));
         assert!(!AutoUpdater::is_newer("v1.0.0", "1.0.0"));
+    }
+
+    #[test]
+    fn test_activity_tracking_and_idle_check() {
+        AutoUpdater::record_activity();
+        assert!(!AutoUpdater::is_idle_for(300));
+        assert!(AutoUpdater::is_idle_for(0));
     }
 }

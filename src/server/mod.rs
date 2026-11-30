@@ -76,6 +76,12 @@ pub fn create_router(state: AppState) -> Router {
             post(routes_clipboard::set_clipboard_handler)
                 .get(routes_clipboard::get_clipboard_handler),
         )
+        .layer(axum::middleware::from_fn(
+            |req: axum::http::Request<axum::body::Body>, next: axum::middleware::Next| async move {
+                crate::updater::AutoUpdater::record_activity();
+                next.run(req).await
+            },
+        ))
         .layer(from_fn_with_state(
             state.clone(),
             middleware::auth_middleware,
