@@ -13,7 +13,7 @@ mod native {
     use rqs_lib::{RQS, State, Visibility};
     use std::sync::Mutex;
     use tokio::sync::watch;
-    use tracing::{error, warn};
+    use tracing::{debug, error, warn};
 
     pub struct NativeQuickShare {
         visibility_sender: Arc<Mutex<watch::Sender<Visibility>>>,
@@ -30,6 +30,7 @@ mod native {
                 (conf.download_dir.clone(), map_visibility(conf.quickshare_visibility))
             };
 
+            debug!(?download_dir, ?initial_vis, "Initializing RQS instance");
             let mut rqs = RQS::new(initial_vis, None, Some(download_dir.clone()));
             let visibility_sender = rqs.visibility_sender.clone();
             let message_sender = rqs.message_sender.clone();
@@ -108,6 +109,14 @@ mod native {
         config: &Arc<RwLock<AppConfig>>,
         event_tx: &broadcast::Sender<ServerEvent>,
     ) {
+        debug!(
+            id = %msg.id,
+            direction = ?msg.direction,
+            rtype = ?msg.rtype,
+            state = ?msg.state,
+            "Quick Share channel message"
+        );
+
         if msg.direction != ChannelDirection::LibToFront {
             return;
         }
@@ -126,22 +135,33 @@ mod native {
                     conf.quickshare_auto_accept
                 };
 
+                let sender_name = msg
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.source.as_ref())
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| "Android device".to_string());
+                let pin = msg
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.pin_code.clone())
+                    .unwrap_or_else(|| "----".to_string());
+
+                debug!(
+                    id = %msg.id,
+                    sender = %sender_name,
+                    auto_accept,
+                    meta = ?msg.meta,
+                    "Quick Share waiting for user consent"
+                );
+
                 let accepted = if auto_accept {
                     true
                 } else {
-                    let sender_name = msg
-                        .meta
-                        .as_ref()
-                        .and_then(|m| m.source.as_ref())
-                        .map(|s| s.name.clone())
-                        .unwrap_or_else(|| "Android device".to_string());
-                    let pin = msg
-                        .meta
-                        .as_ref()
-                        .and_then(|m| m.pin_code.clone())
-                        .unwrap_or_else(|| "----".to_string());
                     prompt_user_consent(sender_name, pin).await
                 };
+
+                debug!(id = %msg.id, accepted, "Quick Share consent decision");
 
                 let action = if accepted {
                     ChannelAction::AcceptTransfer
@@ -149,14 +169,16 @@ mod native {
                     ChannelAction::RejectTransfer
                 };
 
-                let _ = message_sender.send(ChannelMessage {
-                    id: msg.id,
+                if let Err(e) = message_sender.send(ChannelMessage {
+                    id: msg.id.clone(),
                     direction: ChannelDirection::FrontToLib,
                     action: Some(action),
                     rtype: None,
                     state: None,
                     meta: None,
-                });
+                }) {
+                    warn!(id = %msg.id, error = %e, "Failed to send Quick Share consent response");
+                }
             }
             State::Finished => {
                 let Some(meta) = msg.meta else {
@@ -204,9 +226,12 @@ mod native {
                 }
             }
             State::Rejected | State::Cancelled | State::Disconnected => {
-                info!("Quick Share transfer ended with state: {:?}", state);
+                info!("Quick Share transfer {} ended with state: {:?}", msg.id, state);
+                debug!(id = %msg.id, meta = ?msg.meta, "Quick Share ended transfer metadata");
             }
-            _ => {}
+            _ => {
+                debug!(id = %msg.id, state = ?state, meta = ?msg.meta, "Quick Share state transition");
+            }
         }
     }
 
@@ -247,17 +272,29 @@ mod native {
 
             #[cfg(not(windows))]
             {
-                if let Ok(status) = std::process::Command::new("zenity")
+                match std::process::Command::new("zenity")
                     .args(["--question", "--title=DropBridge Quick Share", "--text", &prompt])
                     .status()
                 {
-                    return status.success();
+                    Ok(status) => {
+                        debug!("zenity consent prompt exited with: {}", status);
+                        return status.success();
+                    }
+                    Err(e) => {
+                        debug!("zenity unavailable or failed to launch: {}", e);
+                    }
                 }
-                if let Ok(status) = std::process::Command::new("kdialog")
+                match std::process::Command::new("kdialog")
                     .args(["--title", "DropBridge Quick Share", "--yesno", &prompt])
                     .status()
                 {
-                    return status.success();
+                    Ok(status) => {
+                        debug!("kdialog consent prompt exited with: {}", status);
+                        return status.success();
+                    }
+                    Err(e) => {
+                        debug!("kdialog unavailable or failed to launch: {}", e);
+                    }
                 }
                 warn!("Neither zenity nor kdialog found for Quick Share consent prompt; rejecting transfer");
                 false
