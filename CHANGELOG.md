@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.7] - 2026-12-02
+
+### Added
+* Added `resources/linux/drop-bridge.xml` firewalld service definition for the default TCP port `53317` (resolves GitHub Issue #9).
+* Documented Linux firewall setup (`firewalld` and `ufw`) in `README.md`.
+
 ## [1.2.6] - 2026-12-02
 
 ### Added
