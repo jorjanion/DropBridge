@@ -61,7 +61,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     AutoUpdater::record_activity();
 
     // Load or initialize persistent configuration
-    let config = AppConfig::load_or_create()?;
+    let mut config = AppConfig::load_or_create()?;
+    if !cli_args.bind_addresses.is_empty() {
+        config.runtime_bind_override = Some(cli_args.bind_addresses.clone());
+    }
     let port = config.port;
     let device_name = config.device_name.clone();
 

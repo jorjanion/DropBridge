@@ -55,6 +55,10 @@ pub struct AppConfig {
     pub quickshare_visibility: QuickShareVisibility,
     #[serde(default = "default_false")]
     pub quickshare_auto_accept: bool,
+    #[serde(default)]
+    pub bind_addresses: Vec<String>,
+    #[serde(skip)]
+    pub runtime_bind_override: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -135,6 +139,8 @@ impl AppConfig {
                 quickshare_enabled: true,
                 quickshare_visibility: QuickShareVisibility::Visible,
                 quickshare_auto_accept: false,
+                bind_addresses: Vec::new(),
+                runtime_bind_override: None,
             };
 
             config.save_to_path(&path)?;
@@ -160,6 +166,8 @@ impl AppConfig {
             quickshare_enabled: true,
             quickshare_visibility: QuickShareVisibility::Visible,
             quickshare_auto_accept: false,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
         };
         fallback.ensure_directories()?;
         Ok(fallback)
@@ -331,15 +339,110 @@ impl AppConfig {
         Self::resolve_lan_ips_from_endpoints(&endpoints)
     }
 
+    /// Returns the active bind entries (CLI override takes precedence over persisted config).
+    pub fn effective_bind_entries(&self) -> &[String] {
+        self.runtime_bind_override
+            .as_deref()
+            .unwrap_or(&self.bind_addresses)
+    }
+
+    fn resolve_entry_ips(
+        entry: &str,
+        port: u16,
+        endpoints: &[NetworkEndpoint],
+    ) -> Vec<IpAddr> {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        if let Ok(ip) = trimmed.parse::<IpAddr>() {
+            return vec![ip];
+        }
+        let mut by_iface = Vec::new();
+        for ep in endpoints {
+            if ep.name.eq_ignore_ascii_case(trimmed)
+                && let Ok(ip) = ep.ip.parse::<IpAddr>()
+                && !by_iface.contains(&ip)
+            {
+                by_iface.push(ip);
+            }
+        }
+        if !by_iface.is_empty() {
+            return by_iface;
+        }
+        if let Ok(resolved) = (trimmed, port).to_socket_addrs() {
+            let mut matched_local = Vec::new();
+            let mut fallback_v4 = Vec::new();
+            for sock in resolved {
+                let ip = sock.ip();
+                if ip.is_unspecified() {
+                    continue;
+                }
+                if let IpAddr::V4(v4) = ip {
+                    let ip_str = v4.to_string();
+                    let addr = IpAddr::V4(v4);
+                    if endpoints.iter().any(|ep| ep.ip == ip_str) {
+                        if !matched_local.contains(&addr) {
+                            matched_local.push(addr);
+                        }
+                    } else if !v4.is_loopback() && !fallback_v4.contains(&addr) {
+                        fallback_v4.push(addr);
+                    }
+                }
+            }
+            if !matched_local.is_empty() {
+                return matched_local;
+            }
+            if !fallback_v4.is_empty() {
+                return fallback_v4;
+            }
+        }
+        Vec::new()
+    }
+
+    fn resolve_entries_to_ips(
+        entries: &[String],
+        port: u16,
+        endpoints: &[NetworkEndpoint],
+    ) -> Vec<IpAddr> {
+        let mut ips = Vec::new();
+        for entry in entries {
+            for ip in Self::resolve_entry_ips(entry, port, endpoints) {
+                if !ips.contains(&ip) {
+                    ips.push(ip);
+                }
+            }
+        }
+        ips
+    }
+
     /// Resolves the primary host or IP to advertise for pairing
     pub fn resolve_primary_host(&self) -> String {
+        let endpoints = Self::get_available_endpoints();
+        self.resolve_primary_host_with_endpoints(&endpoints)
+    }
+
+    /// Resolves the primary host or IP using the supplied interface list.
+    pub fn resolve_primary_host_with_endpoints(&self, endpoints: &[NetworkEndpoint]) -> String {
+        if let Some(ref override_entries) = self.runtime_bind_override {
+            let ips = Self::resolve_entries_to_ips(override_entries, self.port, endpoints);
+            if let Some(ip) = ips.into_iter().find(|ip| !ip.is_unspecified()) {
+                return ip.to_string();
+            }
+        }
         if let Some(ref custom) = self.custom_host {
             let trimmed = custom.trim();
             if !trimmed.is_empty() {
                 return trimmed.to_string();
             }
         }
-        Self::resolve_lan_ips()
+        if !self.bind_addresses.is_empty() {
+            let ips = Self::resolve_entries_to_ips(&self.bind_addresses, self.port, endpoints);
+            if let Some(ip) = ips.into_iter().find(|ip| !ip.is_unspecified()) {
+                return ip.to_string();
+            }
+        }
+        Self::resolve_lan_ips_from_endpoints(endpoints)
             .into_iter()
             .next()
             .map(|ip| ip.to_string())
@@ -357,38 +460,33 @@ impl AppConfig {
         &self,
         endpoints: &[NetworkEndpoint],
     ) -> Vec<SocketAddr> {
+        let entries = self.effective_bind_entries();
+        if !entries.is_empty() {
+            let ips = Self::resolve_entries_to_ips(entries, self.port, endpoints);
+            if let Some(wildcard) = ips.iter().copied().find(|ip| ip.is_unspecified()) {
+                return vec![SocketAddr::new(wildcard, self.port)];
+            }
+            if !ips.is_empty() {
+                return ips
+                    .into_iter()
+                    .map(|ip| SocketAddr::new(ip, self.port))
+                    .collect();
+            }
+            tracing::warn!(
+                "Configured bind addresses {:?} did not resolve to any active IP; falling back to Auto (LAN)",
+                entries
+            );
+        }
+
         if let Some(ref custom) = self.custom_host {
             let trimmed = custom.trim();
             if !trimmed.is_empty() {
-                if let Ok(ip) = trimmed.parse::<IpAddr>() {
-                    return vec![SocketAddr::new(ip, self.port)];
-                }
-                if let Ok(resolved) = (trimmed, self.port).to_socket_addrs() {
-                    let mut matched_local = Vec::new();
-                    let mut fallback_v4 = Vec::new();
-                    for sock in resolved {
-                        let ip = sock.ip();
-                        if ip.is_unspecified() {
-                            continue;
-                        }
-                        if let IpAddr::V4(v4) = ip {
-                            let ip_str = v4.to_string();
-                            let addr = SocketAddr::new(IpAddr::V4(v4), self.port);
-                            if endpoints.iter().any(|ep| ep.ip == ip_str) {
-                                if !matched_local.contains(&addr) {
-                                    matched_local.push(addr);
-                                }
-                            } else if !v4.is_loopback() && !fallback_v4.contains(&addr) {
-                                fallback_v4.push(addr);
-                            }
-                        }
-                    }
-                    if !matched_local.is_empty() {
-                        return matched_local;
-                    }
-                    if !fallback_v4.is_empty() {
-                        return fallback_v4;
-                    }
+                let ips = Self::resolve_entry_ips(trimmed, self.port, endpoints);
+                if !ips.is_empty() {
+                    return ips
+                        .into_iter()
+                        .map(|ip| SocketAddr::new(ip, self.port))
+                        .collect();
                 }
             }
         }
@@ -432,9 +530,12 @@ mod tests {
             quickshare_enabled: true,
             quickshare_visibility: QuickShareVisibility::Visible,
             quickshare_auto_accept: false,
+            bind_addresses: vec!["100.115.92.10".to_string()],
+            runtime_bind_override: Some(vec!["127.0.0.1".to_string()]),
         };
 
         let serialized = serde_json::to_string(&config).unwrap();
+        assert!(!serialized.contains("runtime_bind_override"));
         let deserialized: AppConfig = serde_json::from_str(&serialized).unwrap();
         assert_eq!(config.device_name, deserialized.device_name);
         assert_eq!(config.port, deserialized.port);
@@ -449,6 +550,8 @@ mod tests {
         assert_eq!(config.quickshare_enabled, deserialized.quickshare_enabled);
         assert_eq!(config.quickshare_visibility, deserialized.quickshare_visibility);
         assert_eq!(config.quickshare_auto_accept, deserialized.quickshare_auto_accept);
+        assert_eq!(config.bind_addresses, deserialized.bind_addresses);
+        assert!(deserialized.runtime_bind_override.is_none());
     }
 
     #[test]
@@ -465,6 +568,8 @@ mod tests {
         assert!(deserialized.quickshare_enabled);
         assert_eq!(deserialized.quickshare_visibility, QuickShareVisibility::Visible);
         assert!(!deserialized.quickshare_auto_accept);
+        assert!(deserialized.bind_addresses.is_empty());
+        assert!(deserialized.runtime_bind_override.is_none());
     }
 
     #[test]
@@ -486,6 +591,8 @@ mod tests {
             quickshare_enabled: true,
             quickshare_visibility: QuickShareVisibility::Visible,
             quickshare_auto_accept: false,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
         };
 
         assert_eq!(config.resolve_primary_host(), "my-pc.tailnet-xyz.ts.net");
@@ -604,6 +711,8 @@ mod tests {
             quickshare_enabled: true,
             quickshare_visibility: QuickShareVisibility::Visible,
             quickshare_auto_accept: false,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
         };
 
         let auto_addrs = config.resolve_bind_addrs_with_endpoints(&endpoints);
@@ -618,6 +727,85 @@ mod tests {
         assert_eq!(
             custom_addrs,
             vec![SocketAddr::from(([100, 80, 1, 5], 53317))]
+        );
+    }
+
+    #[test]
+    fn test_resolve_multiple_bind_addresses_and_interface_names() {
+        let endpoints = vec![
+            NetworkEndpoint {
+                name: "eth0".to_string(),
+                ip: "192.168.1.50".to_string(),
+                is_tailscale: false,
+                is_lan: true,
+            },
+            NetworkEndpoint {
+                name: "tailscale0".to_string(),
+                ip: "100.80.1.5".to_string(),
+                is_tailscale: true,
+                is_lan: false,
+            },
+            NetworkEndpoint {
+                name: "zt0".to_string(),
+                ip: "10.147.20.12".to_string(),
+                is_tailscale: false,
+                is_lan: false,
+            },
+        ];
+
+        let mut config = AppConfig {
+            device_name: "TestPC".to_string(),
+            port: 53317,
+            token: "token".to_string(),
+            download_dir: PathBuf::from("./downloads"),
+            auto_update: false,
+            autostart: false,
+            shortcut_url: None,
+            notifications_enabled: true,
+            play_sound: true,
+            open_folder_on_receive: false,
+            clipboard_sync: true,
+            language: Language::En,
+            custom_host: None,
+            quickshare_enabled: true,
+            quickshare_visibility: QuickShareVisibility::Visible,
+            quickshare_auto_accept: false,
+            bind_addresses: vec!["100.80.1.5".to_string(), "10.147.20.12".to_string()],
+            runtime_bind_override: None,
+        };
+
+        let multi_ips = config.resolve_bind_addrs_with_endpoints(&endpoints);
+        assert_eq!(
+            multi_ips,
+            vec![
+                SocketAddr::from(([100, 80, 1, 5], 53317)),
+                SocketAddr::from(([10, 147, 20, 12], 53317)),
+            ]
+        );
+        assert_eq!(
+            config.resolve_primary_host_with_endpoints(&endpoints),
+            "100.80.1.5"
+        );
+
+        config.bind_addresses = vec!["tailscale0".to_string(), "zt0".to_string()];
+        let iface_addrs = config.resolve_bind_addrs_with_endpoints(&endpoints);
+        assert_eq!(
+            iface_addrs,
+            vec![
+                SocketAddr::from(([100, 80, 1, 5], 53317)),
+                SocketAddr::from(([10, 147, 20, 12], 53317)),
+            ]
+        );
+
+        config.custom_host = Some("192.168.1.50".to_string());
+        config.runtime_bind_override = Some(vec!["zt0".to_string()]);
+        assert_eq!(
+            config.resolve_bind_addrs_with_endpoints(&endpoints),
+            vec![SocketAddr::from(([10, 147, 20, 12], 53317))]
+        );
+        assert_eq!(
+            config.resolve_primary_host_with_endpoints(&endpoints),
+            "10.147.20.12"
         );
     }
 }

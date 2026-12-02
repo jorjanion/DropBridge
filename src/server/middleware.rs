@@ -84,6 +84,8 @@ mod tests {
             quickshare_enabled: true,
             quickshare_visibility: crate::config::QuickShareVisibility::Visible,
             quickshare_auto_accept: false,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
         };
         let (state, _rx) = AppState::new(config);
         let router = create_router(state);
@@ -117,6 +119,8 @@ mod tests {
             quickshare_enabled: true,
             quickshare_visibility: crate::config::QuickShareVisibility::Visible,
             quickshare_auto_accept: false,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
         };
         let (state, _rx) = AppState::new(config);
         let router = create_router(state);

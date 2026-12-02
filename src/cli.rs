@@ -1,6 +1,7 @@
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CliArgs {
     pub start_in_tray: bool,
+    pub bind_addresses: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +11,21 @@ pub enum CliAction {
     PrintVersion,
 }
 
+fn push_bind_values(raw: &str, out: &mut Vec<String>) -> Result<(), String> {
+    let mut added = false;
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
+            added = true;
+        }
+    }
+    if !added {
+        return Err(format!("--bind requires a non-empty address or interface name\n\n{}", help_text()));
+    }
+    Ok(())
+}
+
 /// Parses command-line arguments and returns the action to take.
 pub fn parse_args<I, S>(args: I) -> Result<CliAction, String>
 where
@@ -17,13 +33,28 @@ where
     S: AsRef<str>,
 {
     let mut parsed = CliArgs::default();
+    let mut iter = args.into_iter().skip(1);
 
-    for arg in args.into_iter().skip(1) {
-        match arg.as_ref() {
+    while let Some(arg) = iter.next() {
+        let s = arg.as_ref();
+        match s {
             "-h" | "--help" => return Ok(CliAction::PrintHelp),
             "-V" | "--version" => return Ok(CliAction::PrintVersion),
             "--tray" | "--minimized" => {
                 parsed.start_in_tray = true;
+            }
+            "--bind" => {
+                let value = iter.next().ok_or_else(|| {
+                    format!(
+                        "--bind requires an IP address or interface name\n\n{}",
+                        help_text()
+                    )
+                })?;
+                push_bind_values(value.as_ref(), &mut parsed.bind_addresses)?;
+            }
+            _ if s.starts_with("--bind=") => {
+                let value = &s["--bind=".len()..];
+                push_bind_values(value, &mut parsed.bind_addresses)?;
             }
             other => {
                 return Err(format!("Unknown argument: '{}'\n\n{}", other, help_text()));
@@ -41,10 +72,12 @@ pub fn help_text() -> String {
          Usage:\n  \
          drop-bridge [OPTIONS]\n\n\
          Options:\n  \
-         --tray         Start minimized in the system tray without opening the window\n  \
-         --minimized    Alias for --tray (kept for autostart compatibility)\n  \
-         -h, --help     Print this help message and exit\n  \
-         -V, --version  Print version information and exit",
+         --tray                 Start minimized in the system tray without opening the window\n  \
+         --minimized            Alias for --tray (kept for autostart compatibility)\n  \
+         --bind <ADDR|IFACE>    Bind HTTP server to this IP or interface name (repeatable or\n                         \
+                                comma-separated, e.g. --bind tailscale0 --bind zt0)\n  \
+         -h, --help             Print this help message and exit\n  \
+         -V, --version          Print version information and exit",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -64,7 +97,8 @@ mod tests {
         assert_eq!(
             action,
             CliAction::Run(CliArgs {
-                start_in_tray: false
+                start_in_tray: false,
+                bind_addresses: Vec::new(),
             })
         );
     }
@@ -74,15 +108,42 @@ mod tests {
         assert_eq!(
             parse_args(["drop-bridge", "--tray"]).unwrap(),
             CliAction::Run(CliArgs {
-                start_in_tray: true
+                start_in_tray: true,
+                bind_addresses: Vec::new(),
             })
         );
         assert_eq!(
             parse_args(["drop-bridge", "--minimized"]).unwrap(),
             CliAction::Run(CliArgs {
-                start_in_tray: true
+                start_in_tray: true,
+                bind_addresses: Vec::new(),
             })
         );
+    }
+
+    #[test]
+    fn test_parse_bind_flags() {
+        assert_eq!(
+            parse_args(["drop-bridge", "--bind", "tailscale0", "--bind", "zt0"]).unwrap(),
+            CliAction::Run(CliArgs {
+                start_in_tray: false,
+                bind_addresses: vec!["tailscale0".to_string(), "zt0".to_string()],
+            })
+        );
+        assert_eq!(
+            parse_args(["drop-bridge", "--bind=100.80.1.5,10.147.20.12"]).unwrap(),
+            CliAction::Run(CliArgs {
+                start_in_tray: false,
+                bind_addresses: vec!["100.80.1.5".to_string(), "10.147.20.12".to_string()],
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_bind_missing_or_empty_value_returns_error() {
+        assert!(parse_args(["drop-bridge", "--bind"]).is_err());
+        assert!(parse_args(["drop-bridge", "--bind="]).is_err());
+        assert!(parse_args(["drop-bridge", "--bind", " , "]).is_err());
     }
 
     #[test]
@@ -125,6 +186,7 @@ mod tests {
         let help = help_text();
         assert!(help.contains("--tray"));
         assert!(help.contains("--minimized"));
+        assert!(help.contains("--bind"));
         assert!(help.contains("-h, --help"));
         assert!(help.contains("-V, --version"));
     }

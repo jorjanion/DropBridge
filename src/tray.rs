@@ -61,6 +61,7 @@ fn run_tray_loop(
         }
     };
 
+    let endpoints = AppConfig::get_available_endpoints();
     let conf = config.blocking_read();
     let port = conf.port;
     let is_autostart = AutostartManager::is_enabled();
@@ -70,7 +71,21 @@ fn run_tray_loop(
     let is_clipboard = conf.clipboard_sync;
     let is_quickshare = conf.quickshare_enabled;
     let is_auto_update = conf.auto_update;
-    let current_custom_host = conf.custom_host.clone();
+    let active_bind_ips: Vec<String> = if !conf.effective_bind_entries().is_empty() {
+        conf.resolve_bind_addrs_with_endpoints(&endpoints)
+            .into_iter()
+            .map(|a| a.ip().to_string())
+            .collect()
+    } else if let Some(ref custom) = conf.custom_host {
+        let trimmed = custom.trim();
+        if trimmed.is_empty() {
+            Vec::new()
+        } else {
+            vec![trimmed.to_string()]
+        }
+    } else {
+        Vec::new()
+    };
     let mut current_lang = conf.language;
     drop(conf);
 
@@ -108,10 +123,9 @@ fn run_tray_loop(
     let auto_update_item =
         CheckMenuItem::new(strings.tray_auto_update, true, is_auto_update, None);
 
-    // Network Interface submenu
+    // Network Interface submenu (multi-select checkboxes)
     let network_submenu = Submenu::new("🌐 Network Interface", true);
-    let endpoints = AppConfig::get_available_endpoints();
-    let is_auto = current_custom_host.is_none();
+    let is_auto = active_bind_ips.is_empty();
     let auto_item = CheckMenuItem::new("Auto (LAN)", true, is_auto, None);
     network_submenu.append(&auto_item)?;
 
@@ -120,7 +134,7 @@ fn run_tray_loop(
 
     for ep in &endpoints {
         let label = format!("{} ({})", ep.name, ep.ip);
-        let is_selected = current_custom_host.as_deref() == Some(&ep.ip);
+        let is_selected = !is_auto && active_bind_ips.iter().any(|ip| ip == &ep.ip);
         let ep_item = CheckMenuItem::new(&label, true, is_selected, None);
         network_submenu.append(&ep_item)?;
         endpoint_items.push((Some(ep.ip.clone()), ep_item));
@@ -339,26 +353,105 @@ fn run_tray_loop(
                         item.set_checked(*l == current_lang);
                     }
                 }
-            } else if let Some((custom_ip_opt, _)) =
+            } else if let Some((clicked_ip_opt, _)) =
                 endpoint_items.iter().find(|(_, item)| item.id() == &event.id)
             {
-                let selected_ip = custom_ip_opt.clone();
-                let mut conf = config.blocking_write();
-                conf.custom_host = selected_ip.clone();
-                let _ = conf.save();
-                drop(conf);
+                let clicked_ip_opt = clicked_ip_opt.clone();
+                let (is_auto_now, active_ips, host_display) = {
+                    let mut conf = config.blocking_write();
+                    if let Some(clicked_ip) = clicked_ip_opt {
+                        if conf.runtime_bind_override.is_some() {
+                            let resolved_ips: Vec<String> = conf
+                                .resolve_bind_addrs_with_endpoints(&endpoints)
+                                .into_iter()
+                                .filter(|a| !a.ip().is_unspecified())
+                                .map(|a| a.ip().to_string())
+                                .collect();
+                            conf.runtime_bind_override = None;
+                            conf.bind_addresses = resolved_ips;
+                        } else if conf.bind_addresses.is_empty()
+                            && let Some(legacy) = conf
+                                .custom_host
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToString::to_string)
+                        {
+                            conf.bind_addresses.push(legacy);
+                        }
+
+                        let clicked_name = endpoints
+                            .iter()
+                            .find(|ep| ep.ip == clicked_ip)
+                            .map(|ep| ep.name.as_str());
+
+                        let already_selected = conf.bind_addresses.iter().any(|entry| {
+                            let trimmed = entry.trim();
+                            trimmed == clicked_ip
+                                || clicked_name
+                                    .is_some_and(|n| n.eq_ignore_ascii_case(trimmed))
+                        });
+
+                        if already_selected {
+                            conf.bind_addresses.retain(|entry| {
+                                let trimmed = entry.trim();
+                                trimmed != clicked_ip
+                                    && !clicked_name
+                                        .is_some_and(|n| n.eq_ignore_ascii_case(trimmed))
+                            });
+                        } else {
+                            conf.bind_addresses.push(clicked_ip);
+                        }
+
+                        if conf.bind_addresses.is_empty() {
+                            conf.custom_host = None;
+                        } else {
+                            let primary = conf.resolve_primary_host_with_endpoints(&endpoints);
+                            let custom_still_bound = conf.custom_host.as_deref().is_some_and(|c| {
+                                conf.bind_addresses.iter().any(|b| b.trim() == c.trim())
+                            });
+                            if !custom_still_bound {
+                                conf.custom_host = Some(primary);
+                            }
+                        }
+                    } else {
+                        conf.runtime_bind_override = None;
+                        conf.bind_addresses.clear();
+                        conf.custom_host = None;
+                    }
+
+                    let _ = conf.save();
+
+                    let is_auto = conf.bind_addresses.is_empty() && conf.custom_host.is_none();
+                    let active_ips: Vec<String> = if is_auto {
+                        Vec::new()
+                    } else {
+                        conf.resolve_bind_addrs_with_endpoints(&endpoints)
+                            .into_iter()
+                            .map(|a| a.ip().to_string())
+                            .collect()
+                    };
+                    let display = if is_auto {
+                        "Auto (LAN)".to_string()
+                    } else {
+                        active_ips.join(", ")
+                    };
+                    (is_auto, active_ips, display)
+                };
 
                 for (ip_opt, item) in &endpoint_items {
-                    item.set_checked(ip_opt == &selected_ip);
+                    match ip_opt {
+                        None => item.set_checked(is_auto_now),
+                        Some(ip) => item.set_checked(!is_auto_now && active_ips.iter().any(|a| a == ip)),
+                    }
                 }
 
                 win_ui::refresh_pairing_state();
                 let _ = cmd_tx.blocking_send(TrayCommand::ReloadNetwork);
 
-                let host_display = selected_ip.unwrap_or_else(|| "Auto (LAN)".to_string());
                 NotificationManager::notify_message(
                     "Drop Bridge",
-                    &format!("Network host set to: {}", host_display),
+                    &format!("Listening on: {}", host_display),
                 );
             } else if event.id == update_id {
                 let _ = cmd_tx.blocking_send(TrayCommand::CheckUpdate);

@@ -254,6 +254,8 @@ mod tests {
             quickshare_enabled: true,
             quickshare_visibility: QuickShareVisibility::Visible,
             quickshare_auto_accept: false,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
         }
     }
 
@@ -296,5 +298,31 @@ mod tests {
         mgr.shutdown().await;
         assert!(mgr.bound_addrs().is_empty());
         assert!(tokio::net::TcpStream::connect(second_bound).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_http_server_manager_multiple_sockets_simultaneously() {
+        let (state, _rx) = AppState::new(test_config());
+        let router = create_router(state);
+
+        let addrs = [
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            SocketAddr::from(([127, 0, 0, 2], 0)),
+        ];
+        let mut mgr = HttpServerManager::start(&addrs, router).await.unwrap();
+        assert_eq!(mgr.bound_addrs().len(), 2);
+
+        let addr1 = mgr.bound_addrs()[0];
+        let addr2 = mgr.bound_addrs()[1];
+        assert_ne!(addr1, addr2);
+
+        let (resp1, resp2) = tokio::join!(send_ping(addr1), send_ping(addr2));
+        assert!(resp1.starts_with("HTTP/1.1 200 OK"));
+        assert!(resp2.starts_with("HTTP/1.1 200 OK"));
+
+        mgr.shutdown().await;
+        assert!(mgr.bound_addrs().is_empty());
+        assert!(tokio::net::TcpStream::connect(addr1).await.is_err());
+        assert!(tokio::net::TcpStream::connect(addr2).await.is_err());
     }
 }

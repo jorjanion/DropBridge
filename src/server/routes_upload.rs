@@ -216,6 +216,8 @@ mod tests {
             quickshare_enabled: false,
             quickshare_visibility: QuickShareVisibility::Invisible,
             quickshare_auto_accept: false,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
         };
 
         let (state, _rx) = AppState::new(config);

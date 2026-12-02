@@ -132,7 +132,22 @@ pub async fn setup_page_handler(
         .as_deref()
         .unwrap_or(DEFAULT_SHORTCUT_ICLOUD_URL);
 
-    let available_endpoints = crate::config::AppConfig::get_available_endpoints();
+    let all_endpoints = crate::config::AppConfig::get_available_endpoints();
+    let bound_ips: Vec<String> = conf
+        .resolve_bind_addrs_with_endpoints(&all_endpoints)
+        .into_iter()
+        .map(|a| a.ip().to_string())
+        .collect();
+    let binds_wildcard = bound_ips.iter().any(|ip| ip == "0.0.0.0" || ip == "::");
+    let available_endpoints: Vec<_> =
+        if !conf.effective_bind_entries().is_empty() && !binds_wildcard {
+            all_endpoints
+                .into_iter()
+                .filter(|ep| bound_ips.iter().any(|ip| ip == &ep.ip))
+                .collect()
+        } else {
+            all_endpoints
+        };
     let mut endpoint_selector = String::new();
     if available_endpoints.len() > 1 || conf.custom_host.is_some() {
         endpoint_selector.push_str(r#"<div style="margin:14px 0;background:var(--surface);padding:10px 14px;border-radius:12px;border:1px solid var(--border);text-align:left;">"#);
@@ -509,6 +524,8 @@ mod tests {
             quickshare_enabled: true,
             quickshare_visibility: crate::config::QuickShareVisibility::Visible,
             quickshare_auto_accept: false,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
         };
         let (state, _) = AppState::new(conf);
         let app = create_router(state);
