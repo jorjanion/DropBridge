@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-02
+
+### Added
+* Added CLI argument parser (`src/cli.rs`) supporting `--tray`, `--minimized`, `--bind <ADDR|IFACE>` (repeatable or comma-separated), `-h` / `--help`, `-V` / `--version`, and unknown flag validation (GitHub Issues #10, #12, #13).
+* Added multi-interface simultaneous HTTP listening via `bind_addresses` in `config.json`, `--bind` CLI flags, and multi-select checkboxes in the system tray Network Interface menu (GitHub Issue #12).
+
+### Fixed
+* Linux now opens the native GTK pairing window by default when launched without `--tray` or `--minimized`, matching Windows behavior (GitHub Issue #10).
+* Replaced the hardcoded `0.0.0.0` wildcard bind with selective LAN interface binding in `Auto (LAN)` mode using `/sys/class/net/<iface>` physical NIC detection on Linux plus cross-platform VPN/virtual adapter filtering, with live HTTP listener rebinding via `HttpServerManager` when changing interfaces in the tray (GitHub Issue #11).
+
+### Changed
+* Updated `/setup` endpoint pills and the tray "Open in Browser" action to align with the active bound network interfaces.
+
 ## [1.2.7] - 2026-12-02
 
 ### Added
