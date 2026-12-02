@@ -108,6 +108,23 @@ Setting up Drop Bridge takes less than a minute.
 * Confirm the PIN prompt on your PC (or set `"quickshare_auto_accept": true` in `config.json` for trusted networks).
 * Received files are saved to `Downloads\DropBridge` and shared text/URLs are copied to your PC clipboard when **Sync Clipboard** is enabled.
 
+### Linux Firewall Configuration
+If your Linux distribution uses a restrictive firewall, allow incoming connections on the default HTTP server port (**TCP `53317`**, configurable via `port` in `config.json`):
+
+* **firewalld** (Fedora, RHEL, openSUSE, etc.):
+  Install the included service definition [resources/linux/drop-bridge.xml](resources/linux/drop-bridge.xml) and enable it:
+  ```bash
+  sudo cp resources/linux/drop-bridge.xml /etc/firewalld/services/
+  sudo firewall-cmd --reload
+  sudo firewall-cmd --permanent --add-service=drop-bridge
+  sudo firewall-cmd --reload
+  ```
+  Or open the port directly: `sudo firewall-cmd --permanent --add-port=53317/tcp && sudo firewall-cmd --reload`
+* **ufw** (Ubuntu, Debian, etc.):
+  ```bash
+  sudo ufw allow 53317/tcp
+  ```
+
 ---
 
 ## Windows SmartScreen Notice

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>Drop Bridge</short>
+  <description>Drop Bridge local file transfer HTTP server (default TCP port 53317, configurable via port in config.json).</description>
+  <port protocol="tcp" port="53317"/>
+</service>
