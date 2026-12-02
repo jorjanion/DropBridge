@@ -1,6 +1,6 @@
 [package]
 name = "drop-bridge"
-version = "1.2.5"
+version = "1.2.6"
 edition = "2024"
 authors = ["Jorge <jorge.paris.f@gmail.com>"]
 description = "Ultra-lightweight, native, secure DropBridge file transfer for Windows and Linux"

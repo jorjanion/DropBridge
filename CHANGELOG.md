@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-02
+
+### Added
+* Added `LICENSE-MIT` and `LICENSE-APACHE` license text files at the repository root (resolves GitHub Issue #8).
+
+### Changed
+* Updated license links in `README.md` and `docs/translations/README.*.md` to point directly to `LICENSE-MIT`, `LICENSE-APACHE`, and the `#license` section.
+
 ## [1.2.5] - 2026-11-30
 
 ### Fixed
