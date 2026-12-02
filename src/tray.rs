@@ -17,6 +17,7 @@ pub enum TrayCommand {
     CopyToken,
     ToggleAutostart,
     ToggleQuickShare(bool),
+    ReloadNetwork,
     CheckUpdate,
     Exit,
 }
@@ -352,8 +353,9 @@ fn run_tray_loop(
                 }
 
                 win_ui::refresh_pairing_state();
+                let _ = cmd_tx.blocking_send(TrayCommand::ReloadNetwork);
 
-                let host_display = selected_ip.unwrap_or_else(|| "Auto".to_string());
+                let host_display = selected_ip.unwrap_or_else(|| "Auto (LAN)".to_string());
                 NotificationManager::notify_message(
                     "Drop Bridge",
                     &format!("Network host set to: {}", host_display),

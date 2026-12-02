@@ -3,6 +3,7 @@ use directories::ProjectDirs;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 
 const QUALIFIER: &str = "com";
@@ -61,6 +62,7 @@ pub struct NetworkEndpoint {
     pub name: String,
     pub ip: String,
     pub is_tailscale: bool,
+    pub is_lan: bool,
 }
 
 impl AppConfig {
@@ -188,28 +190,145 @@ impl AppConfig {
         Ok(())
     }
 
+    /// Returns true when an interface name matches known VPN, tunnel, bridge, or virtual adapters.
+    pub fn is_virtual_or_vpn_interface_name(name: &str) -> bool {
+        let lower = name.to_lowercase();
+        if lower == "lo" {
+            return true;
+        }
+        const PREFIXES: &[&str] = &["zt", "wg", "tun", "tap", "utun", "br-", "ppp"];
+        if PREFIXES.iter().any(|p| lower.starts_with(p)) {
+            return true;
+        }
+        const SUBSTRINGS: &[&str] = &[
+            "tailscale",
+            "zerotier",
+            "wireguard",
+            "openvpn",
+            "nordlynx",
+            "mullvad",
+            "warp",
+            "wintun",
+            "docker",
+            "podman",
+            "veth",
+            "virbr",
+            "vboxnet",
+            "virtualbox",
+            "vmware",
+            "vmnet",
+            "vethernet",
+            "wsl",
+            "hyper-v",
+            "flannel",
+            "cni",
+            "kube",
+            "lxc",
+            "lxd",
+            "incus",
+            "loopback",
+        ];
+        SUBSTRINGS.iter().any(|s| lower.contains(s))
+    }
+
+    /// Heuristic check to determine whether an IPv4 endpoint looks like a LAN interface.
+    pub fn is_lan_interface_heuristic(name: &str, ip: Ipv4Addr) -> bool {
+        if ip.is_loopback()
+            || ip.is_unspecified()
+            || ip.is_link_local()
+            || ip.is_multicast()
+            || ip.is_broadcast()
+        {
+            return false;
+        }
+        let octets = ip.octets();
+        let is_tailscale_cgnat = octets[0] == 100 && (64..=127).contains(&octets[1]);
+        if is_tailscale_cgnat {
+            return false;
+        }
+        !Self::is_virtual_or_vpn_interface_name(name)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_physical_linux_lan_interface(name: &str) -> Option<bool> {
+        let net_dir = Path::new("/sys/class/net").join(name);
+        if !net_dir.exists() {
+            return None;
+        }
+        let has_device = net_dir.join("device").exists();
+        let is_ethernet_arp = fs::read_to_string(net_dir.join("type"))
+            .map(|s| s.trim() == "1")
+            .unwrap_or(false);
+        Some(has_device && is_ethernet_arp)
+    }
+
+    /// Determines whether an interface should be treated as a physical/LAN endpoint.
+    pub fn is_lan_interface(name: &str, ip: Ipv4Addr) -> bool {
+        if !Self::is_lan_interface_heuristic(name, ip) {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(is_physical) = Self::is_physical_linux_lan_interface(name) {
+            return is_physical;
+        }
+        true
+    }
+
     /// Discovers all available network IPv4 endpoints (LAN, Tailscale, VPNs)
     pub fn get_available_endpoints() -> Vec<NetworkEndpoint> {
         let mut endpoints = Vec::new();
         if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
             for (name, ip) in ifaces {
-                if let std::net::IpAddr::V4(ipv4) = ip {
-                    if ipv4.is_loopback() || ipv4.is_unspecified() {
+                if let IpAddr::V4(ipv4) = ip {
+                    if ipv4.is_loopback() || ipv4.is_unspecified() || ipv4.is_link_local() {
                         continue;
                     }
                     let octets = ipv4.octets();
                     // Tailscale CGNAT range is 100.64.0.0/10 (100.64.0.0 - 100.127.255.255)
                     let is_tailscale = (octets[0] == 100 && (64..=127).contains(&octets[1]))
                         || name.to_lowercase().contains("tailscale");
+                    let is_lan = Self::is_lan_interface(&name, ipv4);
                     endpoints.push(NetworkEndpoint {
                         name,
                         ip: ipv4.to_string(),
                         is_tailscale,
+                        is_lan,
                     });
                 }
             }
         }
         endpoints
+    }
+
+    fn resolve_lan_ips_from_endpoints(endpoints: &[NetworkEndpoint]) -> Vec<IpAddr> {
+        let mut ips = Vec::new();
+        for ep in endpoints {
+            if ep.is_lan
+                && let Ok(ip) = ep.ip.parse::<IpAddr>()
+                && !ip.is_loopback()
+                && !ip.is_unspecified()
+                && !ips.contains(&ip)
+            {
+                ips.push(ip);
+            }
+        }
+        if ips.is_empty()
+            && let Ok(ip) = local_ip_address::local_ip()
+            && !ip.is_loopback()
+            && !ip.is_unspecified()
+        {
+            ips.push(ip);
+        }
+        if ips.is_empty() {
+            ips.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        }
+        ips
+    }
+
+    /// Returns the detected LAN IPv4 addresses (falling back to local_ip or 127.0.0.1, never 0.0.0.0).
+    pub fn resolve_lan_ips() -> Vec<IpAddr> {
+        let endpoints = Self::get_available_endpoints();
+        Self::resolve_lan_ips_from_endpoints(&endpoints)
     }
 
     /// Resolves the primary host or IP to advertise for pairing
@@ -220,9 +339,64 @@ impl AppConfig {
                 return trimmed.to_string();
             }
         }
-        local_ip_address::local_ip()
+        Self::resolve_lan_ips()
+            .into_iter()
+            .next()
             .map(|ip| ip.to_string())
-            .unwrap_or_else(|_| "127.0.0.1".to_string())
+            .unwrap_or_else(|| "127.0.0.1".to_string())
+    }
+
+    /// Resolves the socket addresses the HTTP server should bind to.
+    pub fn resolve_bind_addrs(&self) -> Vec<SocketAddr> {
+        let endpoints = Self::get_available_endpoints();
+        self.resolve_bind_addrs_with_endpoints(&endpoints)
+    }
+
+    /// Resolves socket bind addresses using the provided interface list.
+    pub fn resolve_bind_addrs_with_endpoints(
+        &self,
+        endpoints: &[NetworkEndpoint],
+    ) -> Vec<SocketAddr> {
+        if let Some(ref custom) = self.custom_host {
+            let trimmed = custom.trim();
+            if !trimmed.is_empty() {
+                if let Ok(ip) = trimmed.parse::<IpAddr>() {
+                    return vec![SocketAddr::new(ip, self.port)];
+                }
+                if let Ok(resolved) = (trimmed, self.port).to_socket_addrs() {
+                    let mut matched_local = Vec::new();
+                    let mut fallback_v4 = Vec::new();
+                    for sock in resolved {
+                        let ip = sock.ip();
+                        if ip.is_unspecified() {
+                            continue;
+                        }
+                        if let IpAddr::V4(v4) = ip {
+                            let ip_str = v4.to_string();
+                            let addr = SocketAddr::new(IpAddr::V4(v4), self.port);
+                            if endpoints.iter().any(|ep| ep.ip == ip_str) {
+                                if !matched_local.contains(&addr) {
+                                    matched_local.push(addr);
+                                }
+                            } else if !v4.is_loopback() && !fallback_v4.contains(&addr) {
+                                fallback_v4.push(addr);
+                            }
+                        }
+                    }
+                    if !matched_local.is_empty() {
+                        return matched_local;
+                    }
+                    if !fallback_v4.is_empty() {
+                        return fallback_v4;
+                    }
+                }
+            }
+        }
+
+        Self::resolve_lan_ips_from_endpoints(endpoints)
+            .into_iter()
+            .map(|ip| SocketAddr::new(ip, self.port))
+            .collect()
     }
 }
 
@@ -331,5 +505,119 @@ mod tests {
                 assert_eq!(parts[0], "100");
             }
         }
+    }
+
+    #[test]
+    fn test_lan_interface_heuristics() {
+        assert!(AppConfig::is_lan_interface_heuristic(
+            "eth0",
+            Ipv4Addr::new(192, 168, 1, 10)
+        ));
+        assert!(AppConfig::is_lan_interface_heuristic(
+            "enp3s0",
+            Ipv4Addr::new(192, 168, 1, 11)
+        ));
+        assert!(AppConfig::is_lan_interface_heuristic(
+            "wlp2s0",
+            Ipv4Addr::new(192, 168, 1, 12)
+        ));
+        assert!(AppConfig::is_lan_interface_heuristic(
+            "Wi-Fi",
+            Ipv4Addr::new(192, 168, 1, 13)
+        ));
+        assert!(AppConfig::is_lan_interface_heuristic(
+            "Ethernet",
+            Ipv4Addr::new(10, 0, 0, 5)
+        ));
+
+        assert!(!AppConfig::is_lan_interface_heuristic(
+            "tailscale0",
+            Ipv4Addr::new(100, 80, 1, 5)
+        ));
+        assert!(!AppConfig::is_lan_interface_heuristic(
+            "zt3jn21a",
+            Ipv4Addr::new(10, 147, 20, 12)
+        ));
+        assert!(!AppConfig::is_lan_interface_heuristic(
+            "wg0",
+            Ipv4Addr::new(10, 8, 0, 2)
+        ));
+        assert!(!AppConfig::is_lan_interface_heuristic(
+            "docker0",
+            Ipv4Addr::new(172, 17, 0, 1)
+        ));
+        assert!(!AppConfig::is_lan_interface_heuristic(
+            "br-1234abcd",
+            Ipv4Addr::new(172, 18, 0, 1)
+        ));
+        assert!(!AppConfig::is_lan_interface_heuristic(
+            "veth1a2b",
+            Ipv4Addr::new(172, 19, 0, 1)
+        ));
+        assert!(!AppConfig::is_lan_interface_heuristic(
+            "virbr0",
+            Ipv4Addr::new(192, 168, 122, 1)
+        ));
+        assert!(!AppConfig::is_lan_interface_heuristic(
+            "vEthernet (WSL)",
+            Ipv4Addr::new(172, 24, 0, 1)
+        ));
+    }
+
+    #[test]
+    fn test_resolve_bind_addrs_auto_lan_and_custom_host() {
+        let endpoints = vec![
+            NetworkEndpoint {
+                name: "wlp2s0".to_string(),
+                ip: "192.168.1.50".to_string(),
+                is_tailscale: false,
+                is_lan: true,
+            },
+            NetworkEndpoint {
+                name: "tailscale0".to_string(),
+                ip: "100.80.1.5".to_string(),
+                is_tailscale: true,
+                is_lan: false,
+            },
+            NetworkEndpoint {
+                name: "docker0".to_string(),
+                ip: "172.17.0.1".to_string(),
+                is_tailscale: false,
+                is_lan: false,
+            },
+        ];
+
+        let mut config = AppConfig {
+            device_name: "TestPC".to_string(),
+            port: 53317,
+            token: "token".to_string(),
+            download_dir: PathBuf::from("./downloads"),
+            auto_update: false,
+            autostart: false,
+            shortcut_url: None,
+            notifications_enabled: true,
+            play_sound: true,
+            open_folder_on_receive: false,
+            clipboard_sync: true,
+            language: Language::En,
+            custom_host: None,
+            quickshare_enabled: true,
+            quickshare_visibility: QuickShareVisibility::Visible,
+            quickshare_auto_accept: false,
+        };
+
+        let auto_addrs = config.resolve_bind_addrs_with_endpoints(&endpoints);
+        assert_eq!(
+            auto_addrs,
+            vec![SocketAddr::from(([192, 168, 1, 50], 53317))]
+        );
+        assert!(!auto_addrs.iter().any(|a| a.ip().is_unspecified()));
+
+        config.custom_host = Some("100.80.1.5".to_string());
+        let custom_addrs = config.resolve_bind_addrs_with_endpoints(&endpoints);
+        assert_eq!(
+            custom_addrs,
+            vec![SocketAddr::from(([100, 80, 1, 5], 53317))]
+        );
     }
 }

@@ -21,8 +21,7 @@ use mdns::MdnsResponder;
 use notification::NotificationManager;
 use qr::QrManager;
 use quickshare::QuickShareManager;
-use server::{AppState, ServerEvent, create_router};
-use std::net::SocketAddr;
+use server::{AppState, HttpServerManager, ServerEvent, create_router};
 use tokio::sync::mpsc;
 use tracing::{error, info};
 use tray::{TrayCommand, TrayManager};
@@ -82,26 +81,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (state, mut event_rx) = AppState::new(config.clone());
     let router = create_router(state.clone());
 
-    // Spawn server background task (retry briefly on AddrInUse during auto-update restart)
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    let mut attempts = 0;
-    let listener = loop {
-        match tokio::net::TcpListener::bind(addr).await {
-            Ok(l) => break l,
-            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempts < 10 => {
-                attempts += 1;
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            }
-            Err(e) => return Err(e.into()),
-        }
-    };
-    info!("HTTP Server listening on http://0.0.0.0:{}", port);
-
-    tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, router).await {
-            error!("Server error: {}", e);
-        }
-    });
+    // Bind selectively to configured or detected LAN addresses
+    let bind_addrs = config.resolve_bind_addrs();
+    let mut server_mgr = HttpServerManager::start(&bind_addrs, router.clone()).await?;
 
     // Spawn ServerEvent consumer (Notifications & Automation)
     let config_events = state.config.clone();
@@ -189,7 +171,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         match cmd {
             TrayCommand::PairDevice => {
                 let conf = config_arc.read().await;
-                let pair_url = QrManager::pairing_url("localhost", conf.port, &conf.token);
+                let primary_host = conf.resolve_primary_host();
+                let pair_url = QrManager::pairing_url(&primary_host, conf.port, &conf.token);
                 info!("Opening pairing portal: {}", pair_url);
                 NotificationManager::open_directory(&std::path::PathBuf::from(&pair_url));
             }
@@ -230,6 +213,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     mgr.set_visibility(QuickShareVisibility::Invisible);
                 }
             }
+            TrayCommand::ReloadNetwork => {
+                let addrs = {
+                    let conf = config_arc.read().await;
+                    conf.resolve_bind_addrs()
+                };
+                if let Err(e) = server_mgr.rebind(&addrs, router.clone()).await {
+                    error!("Failed to reload network listeners: {}", e);
+                }
+            }
             TrayCommand::CheckUpdate => {
                 let config_for_update = config_arc.clone();
                 tokio::spawn(async move {
@@ -241,6 +233,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             TrayCommand::Exit => {
                 info!("Shutdown requested from tray. Exiting cleanly...");
+                server_mgr.shutdown().await;
                 win_ui::close_window();
                 break;
             }
