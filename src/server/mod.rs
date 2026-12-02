@@ -4,6 +4,7 @@ pub mod routes_ping;
 pub mod routes_setup;
 pub mod routes_upload;
 
+use crate::auth::{AuthRateLimiter, PairingManager};
 use crate::config::AppConfig;
 use axum::{
     Json, Router,
@@ -34,19 +35,31 @@ pub enum ServerEvent {
         content_type: String,
         summary: String,
     },
+    PairingTokenConsumed,
 }
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
+    pub pairing: Arc<PairingManager>,
+    pub pair_rate_limiter: Arc<AuthRateLimiter>,
     pub event_tx: broadcast::Sender<ServerEvent>,
 }
 
 impl AppState {
     pub fn new(config: AppConfig) -> (Self, broadcast::Receiver<ServerEvent>) {
+        Self::with_pairing(config, PairingManager::new())
+    }
+
+    pub fn with_pairing(
+        config: AppConfig,
+        pairing: PairingManager,
+    ) -> (Self, broadcast::Receiver<ServerEvent>) {
         let (tx, rx) = broadcast::channel(100);
         let state = Self {
             config: Arc::new(RwLock::new(config)),
+            pairing: Arc::new(pairing),
+            pair_rate_limiter: Arc::new(AuthRateLimiter::new()),
             event_tx: tx,
         };
         (state, rx)
@@ -85,6 +98,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/", get(routes_setup::root_redirect_handler))
         .route("/api/v1/ping", get(routes_ping::ping_handler))
         .route("/setup", get(routes_setup::setup_page_handler))
+        .route("/api/v1/pair/redeem", post(routes_setup::redeem_pairing_handler))
         .route(
             "/shortcut/Drop_Bridge.shortcut",
             get(routes_setup::shortcut_download_handler),

@@ -148,6 +148,8 @@ pub struct Translations {
     pub setup_web_clipboard_disabled: &'static str,
     pub setup_web_clipboard_empty: &'static str,
     pub setup_web_clipboard_copied: &'static str,
+    pub setup_pairing_expired: &'static str,
+    pub setup_ios_auth_required: &'static str,
 }
 
 pub const EN_TRANSLATIONS: Translations = Translations {
@@ -226,6 +228,8 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_disabled: "Clipboard sync is disabled in Drop Bridge settings.",
     setup_web_clipboard_empty: "PC clipboard is empty.",
     setup_web_clipboard_copied: "Loaded PC clipboard.",
+    setup_pairing_expired: "This pairing link has expired or was already used. Scan a fresh QR code from Drop Bridge.",
+    setup_ios_auth_required: "Scan a fresh QR code or enter a valid token in the Web tab before linking the Shortcut.",
 };
 
 pub const ES_TRANSLATIONS: Translations = Translations {
@@ -304,6 +308,8 @@ pub const ES_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_disabled: "La sincronización del portapapeles está desactivada en Drop Bridge.",
     setup_web_clipboard_empty: "El portapapeles del PC está vacío.",
     setup_web_clipboard_copied: "Portapapeles del PC cargado.",
+    setup_pairing_expired: "Este enlace de vinculación ha caducado o ya se ha usado. Escanea un nuevo código QR desde Drop Bridge.",
+    setup_ios_auth_required: "Escanea un nuevo código QR o introduce un token válido en la pestaña Web antes de vincular el Atajo.",
 };
 
 pub const ZH_TRANSLATIONS: Translations = Translations {
@@ -382,6 +388,8 @@ pub const ZH_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_disabled: "Drop Bridge 设置中已禁用剪贴板同步。",
     setup_web_clipboard_empty: "电脑剪贴板为空。",
     setup_web_clipboard_copied: "已加载电脑剪贴板。",
+    setup_pairing_expired: "此配对链接已过期或已被使用。请从 Drop Bridge 重新扫描新的二维码。",
+    setup_ios_auth_required: "请先扫描新的二维码，或在网页标签页中输入有效令牌后再关联快捷指令。",
 };
 
 pub const PT_TRANSLATIONS: Translations = Translations {
@@ -460,6 +468,8 @@ pub const PT_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_disabled: "A sincronização da área de transferência está desativada no Drop Bridge.",
     setup_web_clipboard_empty: "A área de transferência do PC está vazia.",
     setup_web_clipboard_copied: "Área de transferência do PC carregada.",
+    setup_pairing_expired: "Este link de pareamento expirou ou já foi usado. Escaneie um novo código QR no Drop Bridge.",
+    setup_ios_auth_required: "Escaneie um novo código QR ou insira um token válido na aba Web antes de vincular o Atalho.",
 };
 
 pub const FR_TRANSLATIONS: Translations = Translations {
@@ -538,6 +548,8 @@ pub const FR_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_disabled: "La synchronisation du presse-papiers est désactivée dans Drop Bridge.",
     setup_web_clipboard_empty: "Le presse-papiers du PC est vide.",
     setup_web_clipboard_copied: "Presse-papiers du PC chargé.",
+    setup_pairing_expired: "Ce lien d'association a expiré ou a déjà été utilisé. Scannez un nouveau QR code depuis Drop Bridge.",
+    setup_ios_auth_required: "Scannez un nouveau QR code ou saisissez un jeton valide dans l'onglet Web avant d'associer le Raccourci.",
 };
 
 pub const DE_TRANSLATIONS: Translations = Translations {
@@ -616,6 +628,8 @@ pub const DE_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_disabled: "Zwischenablage-Synchronisierung ist in Drop Bridge deaktiviert.",
     setup_web_clipboard_empty: "Die PC-Zwischenablage ist leer.",
     setup_web_clipboard_copied: "PC-Zwischenablage geladen.",
+    setup_pairing_expired: "Dieser Kopplungslink ist abgelaufen oder wurde bereits verwendet. Scannen Sie einen neuen QR-Code in Drop Bridge.",
+    setup_ios_auth_required: "Scannen Sie einen neuen QR-Code oder geben Sie im Web-Tab einen gültigen Token ein, bevor Sie den Kurzbefehl verknüpfen.",
 };
 
 pub const IT_TRANSLATIONS: Translations = Translations {
@@ -694,6 +708,8 @@ pub const IT_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_disabled: "La sincronizzazione degli appunti è disattivata in Drop Bridge.",
     setup_web_clipboard_empty: "Gli appunti del PC sono vuoti.",
     setup_web_clipboard_copied: "Appunti del PC caricati.",
+    setup_pairing_expired: "Questo link di associazione è scaduto o è già stato utilizzato. Scansiona un nuovo codice QR da Drop Bridge.",
+    setup_ios_auth_required: "Scansiona un nuovo codice QR o inserisci un token valido nella scheda Web prima di collegare il Comando.",
 };
 
 pub const JA_TRANSLATIONS: Translations = Translations {
@@ -772,6 +788,8 @@ pub const JA_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_disabled: "Drop Bridgeの設定でクリップボード同期が無効になっています。",
     setup_web_clipboard_empty: "PCのクリップボードは空です。",
     setup_web_clipboard_copied: "PCのクリップボードを読み込みました。",
+    setup_pairing_expired: "このペアリングリンクは期限切れか、すでに使用されています。Drop Bridge から新しいQRコードをスキャンしてください。",
+    setup_ios_auth_required: "ショートカットを連携する前に、新しいQRコードをスキャンするかWebタブで有効なトークンを入力してください。",
 };
 
 pub fn t(lang: Language) -> &'static Translations {
@@ -873,6 +891,8 @@ mod tests {
             assert!(!tr.setup_web_clipboard_disabled.is_empty());
             assert!(!tr.setup_web_clipboard_empty.is_empty());
             assert!(!tr.setup_web_clipboard_copied.is_empty());
+            assert!(!tr.setup_pairing_expired.is_empty());
+            assert!(!tr.setup_ios_auth_required.is_empty());
         }
     }
 

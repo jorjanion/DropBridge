@@ -1,11 +1,12 @@
-use crate::server::AppState;
+use crate::server::{AppState, ServerEvent};
 use axum::{
+    Json,
     extract::{Query, State},
-    http::header,
+    http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Redirect},
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 pub const DEFAULT_SHORTCUT_ICLOUD_URL: &str =
     "https://www.icloud.com/shortcuts/fec06d32321c4284b96f76457f296206";
@@ -61,23 +62,216 @@ const SETUP_SCRIPT: &str = r#"
     if (tabIos) tabIos.addEventListener('click', function () { setTab('ios'); });
     setTab(data.defaultTab || 'web');
 
+    const STORAGE_KEY = 'dropbridge_device_token';
+    const MANUAL_KEY = 'dropbridge_manual_token';
+    let activeToken = '';
+
     const tokenInput = document.getElementById('token-input');
-    if (tokenInput && !data.token) {
+    const tokenBox = document.querySelector('.token-box');
+    const authStatusVal = document.getElementById('auth-status-val');
+    const pairBanner = document.getElementById('pair-banner');
+    const btnIosConnect = document.getElementById('btn-ios-connect');
+    const iosAuthStatus = document.getElementById('ios-auth-status');
+
+    function getSavedToken() {
         try {
-            const saved = sessionStorage.getItem('dropbridge_token');
-            if (saved) tokenInput.value = saved;
+            const v = localStorage.getItem(STORAGE_KEY);
+            if (v) return v;
         } catch (_) {}
-        tokenInput.addEventListener('input', function () {
-            try {
-                sessionStorage.setItem('dropbridge_token', tokenInput.value.trim());
-            } catch (_) {}
-        });
+        try {
+            return sessionStorage.getItem(STORAGE_KEY) || '';
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function saveToken(token) {
+        try { localStorage.setItem(STORAGE_KEY, token); } catch (_) {}
+        try { sessionStorage.setItem(STORAGE_KEY, token); } catch (_) {}
+    }
+
+    function clearSavedToken() {
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        try { sessionStorage.removeItem(STORAGE_KEY); } catch (_) {}
     }
 
     function getToken() {
-        if (data.token) return data.token;
+        if (activeToken) return activeToken;
         return tokenInput ? tokenInput.value.trim() : '';
     }
+
+    function buildIosDeepLink(token) {
+        const cfg = Object.assign({}, data.shortcutConfigBase || {}, { token: token });
+        return 'shortcuts://run-shortcut?name=Drop%20Bridge&input=text&text=' + encodeURIComponent(JSON.stringify(cfg));
+    }
+
+    function stripPairParamFromUrl() {
+        try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('pair')) {
+                url.searchParams.delete('pair');
+                const qs = url.searchParams.toString();
+                window.history.replaceState({}, '', url.pathname + (qs ? '?' + qs : ''));
+            }
+        } catch (_) {}
+    }
+
+    function stripPairFromLinks() {
+        try {
+            document.querySelectorAll('a.lang-link, #endpoint-selector a').forEach(function (a) {
+                const href = a.getAttribute('href');
+                if (!href || href.indexOf('pair=') === -1) return;
+                const url = new URL(href, window.location.origin);
+                url.searchParams.delete('pair');
+                const qs = url.searchParams.toString();
+                a.setAttribute('href', qs ? '?' + qs : '?');
+            });
+        } catch (_) {}
+    }
+
+    function updateIosConnectTarget() {
+        if (!btnIosConnect) return;
+        const tok = getToken();
+        if (tok) {
+            btnIosConnect.setAttribute('href', buildIosDeepLink(tok));
+        } else {
+            btnIosConnect.setAttribute('href', '#');
+        }
+    }
+
+    function applyAuthState(token, bannerMsg, isError) {
+        activeToken = token || '';
+        if (authStatusVal) {
+            authStatusVal.textContent = activeToken
+                ? (strings.authenticated || 'Authenticated')
+                : (strings.pending || 'Pending');
+        }
+        if (tokenBox) {
+            tokenBox.style.display = activeToken ? 'none' : 'block';
+        }
+        if (pairBanner) {
+            if (bannerMsg) {
+                pairBanner.textContent = bannerMsg;
+                pairBanner.className = 'status-msg ' + (isError ? 'err' : 'ok');
+                pairBanner.style.display = 'block';
+            } else {
+                pairBanner.textContent = '';
+                pairBanner.className = 'status-msg';
+                pairBanner.style.display = 'none';
+            }
+        }
+        if (activeToken) {
+            stripPairFromLinks();
+            setStatus(iosAuthStatus, '', false);
+        }
+        updateIosConnectTarget();
+    }
+
+    if (tokenInput) {
+        try {
+            const savedManual = sessionStorage.getItem(MANUAL_KEY);
+            if (savedManual) tokenInput.value = savedManual;
+        } catch (_) {}
+        tokenInput.addEventListener('input', function () {
+            try {
+                sessionStorage.setItem(MANUAL_KEY, tokenInput.value.trim());
+            } catch (_) {}
+            updateIosConnectTarget();
+            if (tokenInput.value.trim()) {
+                setStatus(iosAuthStatus, '', false);
+            }
+        });
+    }
+
+    if (btnIosConnect) {
+        btnIosConnect.addEventListener('click', function (e) {
+            const tok = getToken();
+            if (!tok) {
+                e.preventDefault();
+                setStatus(iosAuthStatus, strings.iosAuthRequired || 'Scan a fresh QR code or enter a valid token first.', true);
+                return;
+            }
+            btnIosConnect.setAttribute('href', buildIosDeepLink(tok));
+            setStatus(iosAuthStatus, '', false);
+        });
+    }
+
+    async function verifyStoredToken(tok) {
+        if (!tok) return false;
+        try {
+            const resp = await fetch('/api/v1/auth/verify', {
+                method: 'GET',
+                headers: { 'Authorization': 'Bearer ' + tok }
+            });
+            return resp.ok;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function deriveDeviceLabel() {
+        const ua = navigator.userAgent || '';
+        if (/iPhone/i.test(ua)) return 'iPhone';
+        if (/iPad/i.test(ua)) return 'iPad';
+        if (/Android/i.test(ua)) return 'Android';
+        return 'Web Client';
+    }
+
+    async function bootstrapPairing() {
+        if (data.pairStatus === 'valid' && data.pairToken) {
+            stripPairParamFromUrl();
+            try {
+                const resp = await fetch('/api/v1/pair/redeem', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        pair_token: data.pairToken,
+                        device_label: deriveDeviceLabel()
+                    })
+                });
+                if (resp.ok) {
+                    const res = await resp.json();
+                    if (res && res.token) {
+                        saveToken(res.token);
+                        applyAuthState(res.token, '', false);
+                        return;
+                    }
+                }
+            } catch (_) {}
+            const fallback = getSavedToken();
+            if (fallback && await verifyStoredToken(fallback)) {
+                applyAuthState(fallback, '', false);
+                return;
+            }
+            clearSavedToken();
+            applyAuthState('', strings.pairingExpired || 'Pairing link expired or already used.', true);
+            return;
+        }
+
+        if (data.pairStatus === 'expired') {
+            stripPairParamFromUrl();
+            const existing = getSavedToken();
+            if (existing && await verifyStoredToken(existing)) {
+                applyAuthState(existing, '', false);
+                return;
+            }
+            clearSavedToken();
+            applyAuthState('', strings.pairingExpired || 'Pairing link expired or already used.', true);
+            return;
+        }
+
+        const existing = getSavedToken();
+        if (existing) {
+            if (await verifyStoredToken(existing)) {
+                applyAuthState(existing, '', false);
+                return;
+            }
+            clearSavedToken();
+        }
+        applyAuthState('', '', false);
+    }
+
+    bootstrapPairing();
 
     function formatSize(bytes) {
         if (bytes < 1024) return bytes + ' B';
@@ -188,6 +382,8 @@ const SETUP_SCRIPT: &str = r#"
                 btnSendFiles.disabled = false;
                 btnSendFiles.textContent = strings.sendFiles || 'Send Files';
                 if (xhr.status === 401) {
+                    clearSavedToken();
+                    applyAuthState('', '', false);
                     setStatus(uploadStatus, strings.invalidToken || 'Invalid token', true);
                     return;
                 }
@@ -256,6 +452,8 @@ const SETUP_SCRIPT: &str = r#"
                     body: JSON.stringify({ type: 'text', content: text })
                 });
                 if (resp.status === 401) {
+                    clearSavedToken();
+                    applyAuthState('', '', false);
                     setStatus(clipboardStatus, strings.invalidToken || 'Invalid token', true);
                 } else if (resp.status === 403) {
                     setStatus(clipboardStatus, strings.clipboardDisabled || 'Clipboard sync disabled', true);
@@ -293,6 +491,8 @@ const SETUP_SCRIPT: &str = r#"
                     headers: { 'Authorization': 'Bearer ' + token }
                 });
                 if (resp.status === 401) {
+                    clearSavedToken();
+                    applyAuthState('', '', false);
                     setStatus(clipboardStatus, strings.invalidToken || 'Invalid token', true);
                 } else if (resp.status === 403) {
                     setStatus(clipboardStatus, strings.clipboardDisabled || 'Clipboard sync disabled', true);
@@ -332,9 +532,88 @@ const SETUP_SCRIPT: &str = r#"
 
 #[derive(Deserialize)]
 pub struct SetupQuery {
-    pub token: Option<String>,
+    pub pair: Option<String>,
     pub lang: Option<String>,
     pub host: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct RedeemPairingRequest {
+    pub pair_token: String,
+    #[serde(default)]
+    pub device_label: Option<String>,
+}
+
+fn derive_device_label_from_ua(ua: &str) -> &'static str {
+    let lower = ua.to_ascii_lowercase();
+    if lower.contains("iphone") {
+        "iPhone"
+    } else if lower.contains("ipad") {
+        "iPad"
+    } else if lower.contains("android") {
+        "Android"
+    } else {
+        "Web Client"
+    }
+}
+
+/// Exchanges a single-use pairing token for a persistent per-device API token.
+pub async fn redeem_pairing_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<RedeemPairingRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    if !state.pair_rate_limiter.check_allowed() {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "error": "TooManyRequests",
+                "message": "Too many failed pairing attempts. Please wait a moment and try again."
+            })),
+        ));
+    }
+
+    let candidate = payload.pair_token.trim();
+    if !state.pairing.redeem(candidate) {
+        state.pair_rate_limiter.record_failure();
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "error": "InvalidPairingToken",
+                "message": "Pairing token is invalid, expired, or has already been used."
+            })),
+        ));
+    }
+
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let label = payload
+        .device_label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| derive_device_label_from_ua(ua))
+        .to_string();
+
+    let (device, device_name) = {
+        let mut conf = state.config.write().await;
+        let device = conf.issue_device_token(label);
+        if let Err(e) = conf.save() {
+            tracing::warn!("Failed to persist device token: {}", e);
+        }
+        (device, conf.device_name.clone())
+    };
+
+    let _ = state.event_tx.send(ServerEvent::PairingTokenConsumed);
+
+    Ok(Json(json!({
+        "status": "paired",
+        "token": device.token,
+        "device_id": device.id,
+        "device_name": device_name
+    })))
 }
 
 pub async fn setup_page_handler(
@@ -351,15 +630,21 @@ pub async fn setup_page_handler(
         .unwrap_or(conf.language);
     let strings = crate::i18n::t(lang);
 
-    // Validate token if provided or warn
-    let is_authorized = match &query.token {
-        Some(t) => t == &conf.token,
-        None => false,
+    let (pair_status, valid_pair_token) = match query.pair.as_deref().map(str::trim) {
+        Some(p) if !p.is_empty() => {
+            if state.pairing.is_valid(p) {
+                ("valid", p.to_string())
+            } else {
+                ("expired", String::new())
+            }
+        }
+        _ => ("none", String::new()),
     };
 
-    let token_param = match &query.token {
-        Some(t) => format!("&token={}", urlencoding::encode(t)),
-        None => String::new(),
+    let pair_param = if pair_status == "valid" {
+        format!("&pair={}", urlencoding::encode(&valid_pair_token))
+    } else {
+        String::new()
     };
 
     let host_param = match &query.host {
@@ -374,9 +659,9 @@ pub async fn setup_page_handler(
             let color = if is_sel { "var(--primary)" } else { "var(--text-muted)" };
             let weight = if is_sel { "700" } else { "400" };
             format!(
-                r#"<a href="?lang={code}{token_param}{host_param}" class="lang-link" style="color: {color}; font-weight: {weight};">{name}</a>"#,
+                r#"<a href="?lang={code}{pair_param}{host_param}" class="lang-link" style="color: {color}; font-weight: {weight};">{name}</a>"#,
                 code = l.code(),
-                token_param = token_param,
+                pair_param = pair_param,
                 host_param = host_param,
                 color = color,
                 weight = weight,
@@ -436,26 +721,12 @@ pub async fn setup_page_handler(
         .unwrap_or("");
     let default_ios = is_ios_user_agent(user_agent);
 
-    let safe_token = if is_authorized {
-        conf.token.as_str()
-    } else {
-        ""
-    };
-
-    let shortcut_config = json!({
-        "token": safe_token,
+    let shortcut_config_base = json!({
         "host": target_host,
         "ip": effective_host,
         "port": conf.port.to_string(),
         "device_name": conf.device_name
     });
-
-    let config_str = shortcut_config.to_string();
-    let encoded_config = urlencoding::encode(&config_str);
-    let shortcut_deep_link = format!(
-        "shortcuts://run-shortcut?name=Drop%20Bridge&input=text&text={}",
-        encoded_config
-    );
 
     let shortcut_install_url = conf
         .shortcut_url
@@ -480,7 +751,7 @@ pub async fn setup_page_handler(
         };
     let mut endpoint_selector = String::new();
     if available_endpoints.len() > 1 || conf.custom_host.is_some() {
-        endpoint_selector.push_str(r#"<div style="margin:14px 0;background:var(--surface);padding:10px 14px;border-radius:12px;border:1px solid var(--border);text-align:left;">"#);
+        endpoint_selector.push_str(r#"<div id="endpoint-selector" style="margin:14px 0;background:var(--surface);padding:10px 14px;border-radius:12px;border:1px solid var(--border);text-align:left;">"#);
         endpoint_selector.push_str(r#"<div style="font-size:11px;font-weight:600;margin-bottom:8px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;">Network Endpoint (Tailscale / LAN):</div><div style="display:flex;flex-wrap:wrap;gap:6px;">"#);
 
         for ep in &available_endpoints {
@@ -489,7 +760,7 @@ pub async fn setup_page_handler(
             let fg = if is_active { "#ffffff" } else { "var(--text)" };
             let border = if is_active { "var(--primary)" } else { "var(--border)" };
             let badge = if ep.is_tailscale { " 🔒 Tailscale" } else { "" };
-            let href = format!("?host={}{token_param}&lang={lang_code}", urlencoding::encode(&ep.ip), lang_code = lang.code());
+            let href = format!("?host={}{pair_param}&lang={lang_code}", urlencoding::encode(&ep.ip), lang_code = lang.code());
             endpoint_selector.push_str(&format!(
                 r#"<a href="{href}" style="padding:5px 9px;border-radius:7px;background:{bg};color:{fg};border:1px solid {border};text-decoration:none;font-size:12px;font-weight:500;">{ip}{badge}</a>"#,
                 href = href,
@@ -506,7 +777,7 @@ pub async fn setup_page_handler(
             let bg = if is_active { "var(--primary)" } else { "rgba(255,255,255,0.06)" };
             let fg = if is_active { "#ffffff" } else { "var(--text)" };
             let border = if is_active { "var(--primary)" } else { "var(--border)" };
-            let href = format!("?host={}{token_param}&lang={lang_code}", urlencoding::encode(custom), lang_code = lang.code());
+            let href = format!("?host={}{pair_param}&lang={lang_code}", urlencoding::encode(custom), lang_code = lang.code());
             endpoint_selector.push_str(&format!(
                 r#"<a href="{href}" style="padding:5px 9px;border-radius:7px;background:{bg};color:{fg};border:1px solid {border};text-decoration:none;font-size:12px;font-weight:500;">{custom} (Custom)</a>"#,
                 href = href,
@@ -526,14 +797,19 @@ pub async fn setup_page_handler(
     let tab_ios_selected = if default_ios { "true" } else { "false" };
     let panel_web_display = if !default_ios { "display:block;" } else { "display:none;" };
     let panel_ios_display = if default_ios { "display:block;" } else { "display:none;" };
-    let token_box_display = if is_authorized { "display:none;" } else { "display:block;" };
+    let token_box_display = "display:block;";
 
     let setup_data_json = json!({
         "defaultTab": if default_ios { "ios" } else { "web" },
-        "token": safe_token,
-        "isAuthorized": is_authorized,
+        "pairStatus": pair_status,
+        "pairToken": valid_pair_token,
+        "shortcutConfigBase": shortcut_config_base,
         "clipboardSync": conf.clipboard_sync,
         "strings": {
+            "authenticated": strings.setup_authenticated,
+            "pending": strings.setup_pending,
+            "pairingExpired": strings.setup_pairing_expired,
+            "iosAuthRequired": strings.setup_ios_auth_required,
             "sendFiles": strings.setup_web_send_files,
             "sending": strings.setup_web_sending,
             "sentOk": strings.setup_web_sent_ok,
@@ -555,7 +831,7 @@ pub async fn setup_page_handler(
     let escaped_install_url = html_escape(shortcut_install_url);
 
     let html = format!(
-        r#"<!DOCTYPE html>
+        r##"<!DOCTYPE html>
 <html lang="{lang_code}">
 <head>
     <meta charset="UTF-8">
@@ -948,8 +1224,10 @@ pub async fn setup_page_handler(
             <div class="info-row"><span class="info-label">{label_version}</span> <span class="info-val">v{app_version}</span></div>
             <div class="info-row"><span class="info-label">{label_mdns}</span> <span class="info-val">{target_host}</span></div>
             <div class="info-row"><span class="info-label">{label_lan}</span> <span class="info-val">{effective_host}:{port}</span></div>
-            <div class="info-row"><span class="info-label">{label_security}</span> <span class="info-val">{auth_status}</span></div>
+            <div class="info-row"><span class="info-label">{label_security}</span> <span class="info-val" id="auth-status-val">{auth_status}</span></div>
         </div>
+
+        <div id="pair-banner" class="status-msg" style="display:none;margin-bottom:12px;text-align:center;" role="alert"></div>
 
         {endpoint_selector}
 
@@ -1002,9 +1280,10 @@ pub async fn setup_page_handler(
                 {btn_install}
             </a>
 
-            <a href="{shortcut_deep_link}" class="btn btn-secondary">
+            <a href="#" id="btn-ios-connect" class="btn btn-secondary">
                 {btn_connect}
             </a>
+            <div id="ios-auth-status" class="status-msg" role="status" aria-live="polite"></div>
 
             <div class="instructions">
                 <strong>{instructions_title}</strong><br>
@@ -1017,7 +1296,7 @@ pub async fn setup_page_handler(
     <script id="setup-data" type="application/json">{setup_data_json}</script>
     <script>{setup_script}</script>
 </body>
-</html>"#,
+</html>"##,
         lang_code = lang.code(),
         lang_links = lang_links,
         badge_text = strings.setup_online_badge,
@@ -1031,11 +1310,7 @@ pub async fn setup_page_handler(
         effective_host = escaped_effective_host,
         port = conf.port,
         label_security = strings.setup_security,
-        auth_status = if is_authorized {
-            strings.setup_authenticated
-        } else {
-            strings.setup_pending
-        },
+        auth_status = strings.setup_pending,
         endpoint_selector = endpoint_selector,
         tab_web_class = tab_web_class,
         tab_ios_class = tab_ios_class,
@@ -1060,7 +1335,6 @@ pub async fn setup_page_handler(
         web_quickshare_body = strings.setup_web_quickshare_body,
         shortcut_install_url = escaped_install_url,
         btn_install = strings.setup_btn_install,
-        shortcut_deep_link = shortcut_deep_link,
         btn_connect = strings.setup_btn_connect,
         instructions_title = strings.setup_instructions_title,
         step1 = strings.setup_step1,
@@ -1096,8 +1370,8 @@ pub async fn shortcut_download_handler() -> impl IntoResponse {
 /// Redirects `GET /` (with optional setup query parameters) to `/setup`.
 pub async fn root_redirect_handler(Query(query): Query<SetupQuery>) -> Redirect {
     let mut params = Vec::new();
-    if let Some(t) = query.token.filter(|v| !v.is_empty()) {
-        params.push(format!("token={}", urlencoding::encode(&t)));
+    if let Some(p) = query.pair.filter(|v| !v.is_empty()) {
+        params.push(format!("pair={}", urlencoding::encode(&p)));
     }
     if let Some(l) = query.lang.filter(|v| !v.is_empty()) {
         params.push(format!("lang={}", urlencoding::encode(&l)));
@@ -1173,7 +1447,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_root_redirects_to_setup_preserving_token() {
+    async fn test_root_redirects_to_setup_preserving_pair_param() {
         let (state, _) = AppState::new(test_config());
         let app = create_router(state);
 
@@ -1185,31 +1459,32 @@ mod tests {
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(res.headers().get(header::LOCATION).unwrap(), "/setup");
 
-        let res_with_token = app
+        let res_with_pair = app
             .oneshot(
                 Request::builder()
-                    .uri("/?token=my_secret_123")
+                    .uri("/?pair=ephemeral_pair_123&lang=es")
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(res_with_token.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(res_with_pair.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(
-            res_with_token.headers().get(header::LOCATION).unwrap(),
-            "/setup?token=my_secret_123"
+            res_with_pair.headers().get(header::LOCATION).unwrap(),
+            "/setup?pair=ephemeral_pair_123&lang=es"
         );
     }
 
     #[tokio::test]
     async fn test_setup_page_defaults_to_web_tab_for_android_user_agent() {
         let (state, _) = AppState::new(test_config());
+        let pair_token = state.pairing.current_token();
         let app = create_router(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/setup?token=my_secret_123")
+                    .uri(format!("/setup?pair={pair_token}"))
                     .header(
                         header::USER_AGENT,
                         "Mozilla/5.0 (Linux; Android 15; Pixel 8) Chrome/131.0.0.0 Mobile",
@@ -1228,17 +1503,19 @@ mod tests {
         assert!(html.contains("/api/v1/upload"));
         assert!(html.contains("/api/v1/clipboard"));
         assert!(html.contains("Quick Share"));
+        assert!(!html.contains("my_secret_123"));
     }
 
     #[tokio::test]
     async fn test_setup_page_defaults_to_ios_tab_for_iphone_user_agent() {
         let (state, _) = AppState::new(test_config());
+        let pair_token = state.pairing.current_token();
         let app = create_router(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/setup?token=my_secret_123")
+                    .uri(format!("/setup?pair={pair_token}"))
                     .header(
                         header::USER_AGENT,
                         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Safari/604.1",
@@ -1255,18 +1532,24 @@ mod tests {
         assert!(html.contains(r#"id="panel-ios" style="display:block;""#));
         assert!(html.contains(r#"id="panel-web" style="display:none;""#));
         assert!(html.contains("shortcuts://run-shortcut"));
-        assert!(html.contains("my_secret_123"));
+        assert!(html.contains(&format!(r#""pairToken":"{pair_token}""#)));
+        assert!(!html.contains("my_secret_123"));
     }
 
     #[tokio::test]
-    async fn test_setup_page_does_not_leak_token_when_unauthorized() {
+    async fn test_setup_page_never_leaks_master_token_even_with_valid_pair() {
         let (state, _) = AppState::new(test_config());
+        let valid_pair = state.pairing.current_token();
         let app = create_router(state);
 
-        for uri in ["/setup", "/setup?token=wrong_token"] {
+        for uri in [
+            "/setup".to_string(),
+            "/setup?pair=wrong_token".to_string(),
+            format!("/setup?pair={valid_pair}"),
+        ] {
             let res = app
                 .clone()
-                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
                 .await
                 .unwrap();
             assert_eq!(res.status(), StatusCode::OK);
@@ -1274,8 +1557,196 @@ mod tests {
             let html = String::from_utf8(body.to_vec()).unwrap();
             assert!(
                 !html.contains("my_secret_123"),
-                "secret token leaked on unauthorized request to {uri}"
+                "master secret token leaked on request to {uri}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_pairing_token_redeem_is_single_use_and_issues_device_token() {
+        let (state, mut rx) = AppState::new(test_config());
+        let pair_token = state.pairing.current_token();
+        let app = create_router(state.clone());
+
+        // GET /setup?pair=... validates without burning
+        let setup_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/setup?pair={pair_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(setup_res.status(), StatusCode::OK);
+        let setup_html = String::from_utf8(
+            to_bytes(setup_res.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(setup_html.contains(r#""pairStatus":"valid""#));
+
+        // First POST /api/v1/pair/redeem succeeds and issues a unique device token
+        let redeem_body = serde_json::json!({
+            "pair_token": pair_token,
+            "device_label": "Pixel 9"
+        });
+        let first = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/pair/redeem")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(serde_json::to_vec(&redeem_body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.status(), StatusCode::OK);
+        let first_json: serde_json::Value = serde_json::from_slice(
+            &to_bytes(first.into_body(), usize::MAX).await.unwrap(),
+        )
+        .unwrap();
+        let issued_token = first_json["token"].as_str().unwrap().to_string();
+        assert_ne!(issued_token, "my_secret_123");
+        assert_ne!(issued_token, pair_token);
+        assert_eq!(first_json["device_name"], "TestPC");
+
+        // PairingTokenConsumed event was broadcast
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            crate::server::ServerEvent::PairingTokenConsumed
+        ));
+
+        // Issued device token authenticates API requests
+        let verify_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/auth/verify")
+                    .header(header::AUTHORIZATION, format!("Bearer {issued_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(verify_res.status(), StatusCode::OK);
+
+        // Second POST /api/v1/pair/redeem with the same pair_token fails (burned after use)
+        let second = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/pair/redeem")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(serde_json::to_vec(&redeem_body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(second.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn test_expired_pairing_token_is_rejected() {
+        let pairing = crate::auth::PairingManager::with_ttl(std::time::Duration::from_millis(20));
+        let pair_token = pairing.current_token();
+        let (state, _) = AppState::with_pairing(test_config(), pairing);
+        let app = create_router(state);
+
+        std::thread::sleep(std::time::Duration::from_millis(40));
+
+        let setup_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/setup?pair={pair_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(setup_res.status(), StatusCode::OK);
+        let html = String::from_utf8(
+            to_bytes(setup_res.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains(r#""pairStatus":"expired""#));
+
+        let redeem_body = serde_json::json!({ "pair_token": pair_token });
+        let redeem_res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/pair/redeem")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(serde_json::to_vec(&redeem_body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(redeem_res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn test_pairing_token_cannot_authenticate_api_routes() {
+        let (state, _) = AppState::new(test_config());
+        let pair_token = state.pairing.current_token();
+        let app = create_router(state);
+
+        let verify_res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/auth/verify")
+                    .header(header::AUTHORIZATION, format!("Bearer {pair_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(verify_res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn test_redeem_rate_limit_returns_429() {
+        let (state, _) = AppState::new(test_config());
+        let app = create_router(state);
+        let bad_body = serde_json::json!({ "pair_token": "not-valid" });
+
+        for _ in 0..15 {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/v1/pair/redeem")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(serde_json::to_vec(&bad_body).unwrap()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        let blocked = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/pair/redeem")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(serde_json::to_vec(&bad_body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 }

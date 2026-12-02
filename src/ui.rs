@@ -1,5 +1,6 @@
 #[cfg(windows)]
 pub mod win_ui {
+    use crate::auth::PairingManager;
     use crate::clipboard::ClipboardManager;
     use crate::config::AppConfig;
     use crate::notification::NotificationManager;
@@ -38,6 +39,7 @@ pub mod win_ui {
 
     struct UiState {
         config: Arc<RwLock<AppConfig>>,
+        pairing: Arc<PairingManager>,
         qr_rgba: std::sync::RwLock<Vec<u8>>,
         qr_size: std::sync::RwLock<u32>,
         pairing_url: std::sync::RwLock<String>,
@@ -46,9 +48,13 @@ pub mod win_ui {
 
     static GLOBAL_STATE: OnceLock<UiState> = OnceLock::new();
 
-    pub fn start_ui_thread(config: Arc<RwLock<AppConfig>>, start_minimized: bool) {
+    pub fn start_ui_thread(
+        config: Arc<RwLock<AppConfig>>,
+        pairing: Arc<PairingManager>,
+        start_minimized: bool,
+    ) {
         std::thread::spawn(move || {
-            if let Err(e) = run_ui_window(config, start_minimized) {
+            if let Err(e) = run_ui_window(config, pairing, start_minimized) {
                 error!("UI Window error: {}", e);
             }
         });
@@ -58,7 +64,10 @@ pub mod win_ui {
         if let Some(state) = GLOBAL_STATE.get() {
             let conf = state.config.blocking_read();
             let primary_host = conf.resolve_primary_host();
-            let pairing_url = QrManager::pairing_url(&primary_host, conf.port, &conf.token);
+            let port = conf.port;
+            drop(conf);
+            let pair_token = state.pairing.current_token();
+            let pairing_url = QrManager::pairing_url(&primary_host, port, &pair_token);
 
             let current_url = state.pairing_url.read().unwrap().clone();
             if current_url != pairing_url {
@@ -146,11 +155,15 @@ pub mod win_ui {
 
     fn run_ui_window(
         config: Arc<RwLock<AppConfig>>,
+        pairing: Arc<PairingManager>,
         start_minimized: bool,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let conf = config.blocking_read();
         let local_ip_str = conf.resolve_primary_host();
-        let pairing_url = QrManager::pairing_url(&local_ip_str, conf.port, &conf.token);
+        let port = conf.port;
+        drop(conf);
+        let pair_token = pairing.current_token();
+        let pairing_url = QrManager::pairing_url(&local_ip_str, port, &pair_token);
 
         // Generate QR code bitmap
         let qr_code = qrcode::QrCode::new(pairing_url.as_bytes())
@@ -162,10 +175,9 @@ pub mod win_ui {
         let qr_size = qr_image.width();
         let qr_rgba = qr_image.into_raw();
 
-        drop(conf);
-
         let _ = GLOBAL_STATE.set(UiState {
             config,
+            pairing,
             qr_rgba: std::sync::RwLock::new(qr_rgba),
             qr_size: std::sync::RwLock::new(qr_size),
             pairing_url: std::sync::RwLock::new(pairing_url),
@@ -474,6 +486,7 @@ pub mod win_ui {
                                 );
                             }
                             BTN_OPEN_BROWSER => {
+                                refresh_pairing_state();
                                 let url = state.pairing_url.read().unwrap().clone();
                                 NotificationManager::open_directory(&std::path::PathBuf::from(
                                     &url,
@@ -677,6 +690,7 @@ pub mod win_ui {
 
 #[cfg(target_os = "linux")]
 pub mod win_ui {
+    use crate::auth::PairingManager;
     use crate::clipboard::ClipboardManager;
     use crate::config::AppConfig;
     use crate::notification::NotificationManager;
@@ -691,6 +705,7 @@ pub mod win_ui {
     use tracing::error;
 
     static CONFIG_STATE: OnceLock<Arc<RwLock<AppConfig>>> = OnceLock::new();
+    static PAIRING_STATE: OnceLock<Arc<PairingManager>> = OnceLock::new();
     static START_MINIMIZED: AtomicBool = AtomicBool::new(false);
 
     const LINUX_CSS: &str = r#"
@@ -896,10 +911,13 @@ pub mod win_ui {
         });
 
         btn_browser.connect_clicked(|_| {
-            if let Some(cfg) = CONFIG_STATE.get() {
+            if let (Some(cfg), Some(pairing)) = (CONFIG_STATE.get(), PAIRING_STATE.get()) {
                 let conf = cfg.blocking_read();
                 let host = conf.resolve_primary_host();
-                let url = QrManager::pairing_url(&host, conf.port, &conf.token);
+                let port = conf.port;
+                drop(conf);
+                let pair_token = pairing.current_token();
+                let url = QrManager::pairing_url(&host, port, &pair_token);
                 NotificationManager::open_directory(&std::path::PathBuf::from(&url));
             }
         });
@@ -929,15 +947,16 @@ pub mod win_ui {
     }
 
     fn sync_ui_content(ui: &mut LinuxUiWidgets, force_qr: bool) {
-        let Some(cfg) = CONFIG_STATE.get() else {
+        let (Some(cfg), Some(pairing)) = (CONFIG_STATE.get(), PAIRING_STATE.get()) else {
             return;
         };
         let conf = cfg.blocking_read();
         let strings = crate::i18n::t(conf.language);
         let primary_host = conf.resolve_primary_host();
-        let pair_url = QrManager::pairing_url(&primary_host, conf.port, &conf.token);
         let port = conf.port;
         drop(conf);
+        let pair_token = pairing.current_token();
+        let pair_url = QrManager::pairing_url(&primary_host, port, &pair_token);
 
         ui.window.set_title(strings.ui_title);
         ui.title_label
@@ -976,9 +995,14 @@ pub mod win_ui {
         }
     }
 
-    pub fn start_ui_thread(config: Arc<RwLock<AppConfig>>, start_minimized: bool) {
+    pub fn start_ui_thread(
+        config: Arc<RwLock<AppConfig>>,
+        pairing: Arc<PairingManager>,
+        start_minimized: bool,
+    ) {
         START_MINIMIZED.store(start_minimized, Ordering::SeqCst);
         let _ = CONFIG_STATE.set(config);
+        let _ = PAIRING_STATE.set(pairing);
     }
 
     pub fn show_if_not_minimized() {
@@ -1044,11 +1068,16 @@ pub mod win_ui {
 
 #[cfg(all(not(windows), not(target_os = "linux")))]
 pub mod win_ui {
+    use crate::auth::PairingManager;
     use crate::config::AppConfig;
     use std::sync::Arc;
     use tokio::sync::RwLock;
 
-    pub fn start_ui_thread(_config: Arc<RwLock<AppConfig>>, _start_minimized: bool) {}
+    pub fn start_ui_thread(
+        _config: Arc<RwLock<AppConfig>>,
+        _pairing: Arc<PairingManager>,
+        _start_minimized: bool,
+    ) {}
     pub fn show_window() {}
     pub fn hide_window() {}
     pub fn close_window() {}

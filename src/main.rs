@@ -131,6 +131,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         );
                     }
                 }
+                ServerEvent::PairingTokenConsumed => {
+                    drop(conf);
+                    win_ui::refresh_pairing_state();
+                }
             }
         }
     });
@@ -159,7 +163,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     // Start Native UI Window thread (starts visible unless launched with --tray / --minimized)
-    win_ui::start_ui_thread(config_arc.clone(), cli_args.start_in_tray);
+    win_ui::start_ui_thread(
+        config_arc.clone(),
+        state.pairing.clone(),
+        cli_args.start_in_tray,
+    );
 
     // Set up System Tray & command channel
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<TrayCommand>(32);
@@ -174,12 +182,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         match cmd {
             TrayCommand::PairDevice => {
-                let conf = config_arc.read().await;
-                let primary_host = conf.resolve_primary_host();
-                let pair_url = QrManager::pairing_url(&primary_host, conf.port, &conf.token);
+                let (primary_host, port) = {
+                    let conf = config_arc.read().await;
+                    (conf.resolve_primary_host(), conf.port)
+                };
+                let pair_token = state.pairing.current_token();
+                let pair_url = QrManager::pairing_url(&primary_host, port, &pair_token);
+                win_ui::refresh_pairing_state();
                 info!(
                     "Opening pairing portal: http://{}:{}/setup",
-                    primary_host, conf.port
+                    primary_host, port
                 );
                 NotificationManager::open_directory(&std::path::PathBuf::from(&pair_url));
             }

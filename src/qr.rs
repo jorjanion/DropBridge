@@ -5,9 +5,14 @@ use std::io::Cursor;
 pub struct QrManager;
 
 impl QrManager {
-    /// Generates pairing setup URL
-    pub fn pairing_url(ip: &str, port: u16, token: &str) -> String {
-        format!("http://{}:{}/setup?token={}", ip, port, token)
+    /// Generates pairing setup URL with an ephemeral pairing token
+    pub fn pairing_url(ip: &str, port: u16, pair_token: &str) -> String {
+        format!(
+            "http://{}:{}/setup?pair={}",
+            ip,
+            port,
+            urlencoding::encode(pair_token)
+        )
     }
 
     /// Renders QR code as terminal ASCII string
@@ -49,7 +54,7 @@ mod tests {
     #[test]
     fn test_pairing_url_format() {
         let url = QrManager::pairing_url("192.168.1.100", 53317, "abc123token");
-        assert_eq!(url, "http://192.168.1.100:53317/setup?token=abc123token");
+        assert_eq!(url, "http://192.168.1.100:53317/setup?pair=abc123token");
     }
 
     #[test]
