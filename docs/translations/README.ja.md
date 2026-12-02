@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="https://github.com/jorjanion/DropBridge/releases"><img src="https://img.shields.io/github/v/release/jorjanion/DropBridge?color=38bdf8&style=flat-square" alt="Release" /></a>
-  <a href="https://github.com/jorjanion/DropBridge/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue?style=flat-square" alt="ライセンス" /></a>
+  <a href="https://github.com/jorjanion/DropBridge#license"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue?style=flat-square" alt="ライセンス" /></a>
   <img src="https://img.shields.io/badge/プラットフォーム-Windows%20%7C%20Linux-emerald?style=flat-square" alt="プラットフォーム" />
   <img src="https://img.shields.io/badge/対応言語-8言語内蔵-purple?style=flat-square" alt="対応言語" />
   <img src="https://img.shields.io/badge/rust-2024%20edition-orange?style=flat-square" alt="Rust" />
@@ -184,5 +184,5 @@ cargo build --release
 
 Drop Bridge は以下のいずれかのライセンスのもとで利用可能です：
 
-* Apache License, Version 2.0 ([LICENSE-APACHE](../../LICENSE) または http://www.apache.org/licenses/LICENSE-2.0)
-* MIT license ([LICENSE-MIT](../../LICENSE) または http://opensource.org/licenses/MIT)
+* Apache License, Version 2.0 ([LICENSE-APACHE](../../LICENSE-APACHE) または http://www.apache.org/licenses/LICENSE-2.0)
+* MIT license ([LICENSE-MIT](../../LICENSE-MIT) または http://opensource.org/licenses/MIT)

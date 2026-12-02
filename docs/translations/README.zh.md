@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="https://github.com/jorjanion/DropBridge/releases"><img src="https://img.shields.io/github/v/release/jorjanion/DropBridge?color=38bdf8&style=flat-square" alt="Release" /></a>
-  <a href="https://github.com/jorjanion/DropBridge/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue?style=flat-square" alt="许可证" /></a>
+  <a href="https://github.com/jorjanion/DropBridge#license"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue?style=flat-square" alt="许可证" /></a>
   <img src="https://img.shields.io/badge/平台-Windows%20%7C%20Linux-emerald?style=flat-square" alt="平台" />
   <img src="https://img.shields.io/badge/语言-内置%208%20种-purple?style=flat-square" alt="语言" />
   <img src="https://img.shields.io/badge/rust-2024%20edition-orange?style=flat-square" alt="Rust" />
@@ -184,5 +184,5 @@ cargo build --release
 
 Drop Bridge 遵循以下双重开源协议，您可任选其一使用：
 
-* Apache License, Version 2.0 ([LICENSE-APACHE](../../LICENSE) 或 http://www.apache.org/licenses/LICENSE-2.0)
-* MIT license ([LICENSE-MIT](../../LICENSE) 或 http://opensource.org/licenses/MIT)
+* Apache License, Version 2.0 ([LICENSE-APACHE](../../LICENSE-APACHE) 或 http://www.apache.org/licenses/LICENSE-2.0)
+* MIT license ([LICENSE-MIT](../../LICENSE-MIT) 或 http://opensource.org/licenses/MIT)

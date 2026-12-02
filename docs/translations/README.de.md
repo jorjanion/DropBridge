@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="https://github.com/jorjanion/DropBridge/releases"><img src="https://img.shields.io/github/v/release/jorjanion/DropBridge?color=38bdf8&style=flat-square" alt="Release" /></a>
-  <a href="https://github.com/jorjanion/DropBridge/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue?style=flat-square" alt="Lizenz" /></a>
+  <a href="https://github.com/jorjanion/DropBridge#license"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue?style=flat-square" alt="Lizenz" /></a>
   <img src="https://img.shields.io/badge/plattform-Windows%20%7C%20Linux-emerald?style=flat-square" alt="Plattform" />
   <img src="https://img.shields.io/badge/sprachen-8%20integriert-purple?style=flat-square" alt="Sprachen" />
   <img src="https://img.shields.io/badge/rust-edition%202024-orange?style=flat-square" alt="Rust" />
@@ -184,5 +184,5 @@ Falls du auf ein Problem stößt oder eine Verbesserung vorschlagen möchtest:
 
 Drop Bridge ist nach deiner Wahl unter einer der folgenden Lizenzen verfügbar:
 
-* Apache License, Version 2.0 ([LICENSE-APACHE](../../LICENSE) oder http://www.apache.org/licenses/LICENSE-2.0)
-* MIT license ([LICENSE-MIT](../../LICENSE) oder http://opensource.org/licenses/MIT)
+* Apache License, Version 2.0 ([LICENSE-APACHE](../../LICENSE-APACHE) oder http://www.apache.org/licenses/LICENSE-2.0)
+* MIT license ([LICENSE-MIT](../../LICENSE-MIT) oder http://opensource.org/licenses/MIT)
