@@ -10,6 +10,7 @@ const QUALIFIER: &str = "com";
 const ORGANIZATION: &str = "jorjanion";
 const APPLICATION: &str = "DropBridge";
 pub const DEFAULT_PORT: u16 = 53317;
+pub const MAX_DEVICE_TOKENS: usize = 50;
 
 fn default_true() -> bool {
     true
@@ -27,11 +28,21 @@ pub enum QuickShareVisibility {
     Invisible,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeviceToken {
+    pub id: String,
+    pub label: String,
+    pub token: String,
+    pub created_at_unix: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub device_name: String,
     pub port: u16,
     pub token: String,
+    #[serde(default)]
+    pub device_tokens: Vec<DeviceToken>,
     pub download_dir: PathBuf,
     pub auto_update: bool,
     pub autostart: bool,
@@ -59,6 +70,8 @@ pub struct AppConfig {
     pub bind_addresses: Vec<String>,
     #[serde(skip)]
     pub runtime_bind_override: Option<Vec<String>>,
+    #[serde(skip)]
+    pub config_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -115,7 +128,8 @@ impl AppConfig {
         if let Some(path) = Self::config_file_path() {
             if path.exists() {
                 let content = fs::read_to_string(&path)?;
-                if let Ok(config) = serde_json::from_str::<AppConfig>(&content) {
+                if let Ok(mut config) = serde_json::from_str::<AppConfig>(&content) {
+                    config.config_path = Some(path);
                     config.ensure_directories()?;
                     return Ok(config);
                 }
@@ -126,6 +140,7 @@ impl AppConfig {
                 device_name: Self::default_device_name(),
                 port: DEFAULT_PORT,
                 token: Self::generate_token(),
+                device_tokens: Vec::new(),
                 download_dir: Self::default_download_dir(),
                 auto_update: true,
                 autostart: false,
@@ -141,6 +156,7 @@ impl AppConfig {
                 quickshare_auto_accept: false,
                 bind_addresses: Vec::new(),
                 runtime_bind_override: None,
+                config_path: Some(path.clone()),
             };
 
             config.save_to_path(&path)?;
@@ -153,6 +169,7 @@ impl AppConfig {
             device_name: Self::default_device_name(),
             port: DEFAULT_PORT,
             token: Self::generate_token(),
+            device_tokens: Vec::new(),
             download_dir: PathBuf::from("./downloads"),
             auto_update: true,
             autostart: false,
@@ -168,15 +185,16 @@ impl AppConfig {
             quickshare_auto_accept: false,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
+            config_path: None,
         };
         fallback.ensure_directories()?;
         Ok(fallback)
     }
 
-    /// Saves the current configuration to disk
+    /// Saves the current configuration to disk when a config path is attached
     pub fn save(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        if let Some(path) = Self::config_file_path() {
-            self.save_to_path(&path)?;
+        if let Some(ref path) = self.config_path {
+            self.save_to_path(path)?;
         }
         Ok(())
     }
@@ -184,10 +202,83 @@ impl AppConfig {
     fn save_to_path(&self, path: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
         }
         let json = serde_json::to_string_pretty(self)?;
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(path)?;
+            file.write_all(json.as_bytes())?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        }
+        #[cfg(not(unix))]
         fs::write(path, json)?;
         Ok(())
+    }
+
+    /// Validates an API Bearer token in constant time against the master or issued device tokens
+    pub fn is_valid_api_token(&self, candidate: &str) -> bool {
+        if candidate.is_empty() {
+            return false;
+        }
+        if !self.token.is_empty() && crate::auth::constant_time_eq(candidate, &self.token) {
+            return true;
+        }
+        self.device_tokens
+            .iter()
+            .any(|dt| !dt.token.is_empty() && crate::auth::constant_time_eq(candidate, &dt.token))
+    }
+
+    /// Issues and stores a new persistent API token for a paired device, capping total stored devices
+    pub fn issue_device_token(&mut self, label: impl Into<String>) -> DeviceToken {
+        let raw_label = label.into();
+        let trimmed = raw_label.trim();
+        let safe_label = if trimmed.is_empty() {
+            "Paired Device".to_string()
+        } else {
+            trimmed.chars().take(64).collect()
+        };
+
+        let mut id_bytes = [0u8; 8];
+        let mut rng = rand::rng();
+        rng.fill_bytes(&mut id_bytes);
+
+        let created_at_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        if self.device_tokens.len() >= MAX_DEVICE_TOKENS {
+            let remove_count = self.device_tokens.len() - MAX_DEVICE_TOKENS + 1;
+            self.device_tokens.drain(0..remove_count);
+        }
+
+        let entry = DeviceToken {
+            id: hex::encode(id_bytes),
+            label: safe_label,
+            token: Self::generate_token(),
+            created_at_unix,
+        };
+        self.device_tokens.push(entry.clone());
+        entry
+    }
+
+    /// Rotates the master API token and revokes all previously paired device tokens
+    pub fn revoke_all_tokens(&mut self) -> String {
+        self.token = Self::generate_token();
+        self.device_tokens.clear();
+        self.token.clone()
     }
 
     /// Ensures download directory exists
@@ -517,6 +608,7 @@ mod tests {
             device_name: "TestPC".to_string(),
             port: 53317,
             token: "abcdef123456".to_string(),
+            device_tokens: Vec::new(),
             download_dir: PathBuf::from("C:/test_downloads"),
             auto_update: true,
             autostart: false,
@@ -532,14 +624,17 @@ mod tests {
             quickshare_auto_accept: false,
             bind_addresses: vec!["100.115.92.10".to_string()],
             runtime_bind_override: Some(vec!["127.0.0.1".to_string()]),
+            config_path: None,
         };
 
         let serialized = serde_json::to_string(&config).unwrap();
         assert!(!serialized.contains("runtime_bind_override"));
+        assert!(!serialized.contains("config_path"));
         let deserialized: AppConfig = serde_json::from_str(&serialized).unwrap();
         assert_eq!(config.device_name, deserialized.device_name);
         assert_eq!(config.port, deserialized.port);
         assert_eq!(config.token, deserialized.token);
+        assert_eq!(config.device_tokens, deserialized.device_tokens);
         assert_eq!(config.shortcut_url, deserialized.shortcut_url);
         assert_eq!(config.notifications_enabled, deserialized.notifications_enabled);
         assert_eq!(config.play_sound, deserialized.play_sound);
@@ -552,6 +647,7 @@ mod tests {
         assert_eq!(config.quickshare_auto_accept, deserialized.quickshare_auto_accept);
         assert_eq!(config.bind_addresses, deserialized.bind_addresses);
         assert!(deserialized.runtime_bind_override.is_none());
+        assert!(deserialized.config_path.is_none());
     }
 
     #[test]
@@ -569,7 +665,9 @@ mod tests {
         assert_eq!(deserialized.quickshare_visibility, QuickShareVisibility::Visible);
         assert!(!deserialized.quickshare_auto_accept);
         assert!(deserialized.bind_addresses.is_empty());
+        assert!(deserialized.device_tokens.is_empty());
         assert!(deserialized.runtime_bind_override.is_none());
+        assert!(deserialized.config_path.is_none());
     }
 
     #[test]
@@ -578,6 +676,7 @@ mod tests {
             device_name: "TestPC".to_string(),
             port: 53317,
             token: "token".to_string(),
+            device_tokens: Vec::new(),
             download_dir: PathBuf::from("./downloads"),
             auto_update: false,
             autostart: false,
@@ -593,6 +692,7 @@ mod tests {
             quickshare_auto_accept: false,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
+            config_path: None,
         };
 
         assert_eq!(config.resolve_primary_host(), "my-pc.tailnet-xyz.ts.net");
@@ -698,6 +798,7 @@ mod tests {
             device_name: "TestPC".to_string(),
             port: 53317,
             token: "token".to_string(),
+            device_tokens: Vec::new(),
             download_dir: PathBuf::from("./downloads"),
             auto_update: false,
             autostart: false,
@@ -713,6 +814,7 @@ mod tests {
             quickshare_auto_accept: false,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
+            config_path: None,
         };
 
         let auto_addrs = config.resolve_bind_addrs_with_endpoints(&endpoints);
@@ -757,6 +859,7 @@ mod tests {
             device_name: "TestPC".to_string(),
             port: 53317,
             token: "token".to_string(),
+            device_tokens: Vec::new(),
             download_dir: PathBuf::from("./downloads"),
             auto_update: false,
             autostart: false,
@@ -772,6 +875,7 @@ mod tests {
             quickshare_auto_accept: false,
             bind_addresses: vec!["100.80.1.5".to_string(), "10.147.20.12".to_string()],
             runtime_bind_override: None,
+            config_path: None,
         };
 
         let multi_ips = config.resolve_bind_addrs_with_endpoints(&endpoints);
@@ -807,5 +911,59 @@ mod tests {
             config.resolve_primary_host_with_endpoints(&endpoints),
             "10.147.20.12"
         );
+    }
+
+    #[test]
+    fn test_device_token_issuance_validation_cap_and_revocation() {
+        let mut config = AppConfig {
+            device_name: "TestPC".to_string(),
+            port: 53317,
+            token: "master-token-abc".to_string(),
+            device_tokens: Vec::new(),
+            download_dir: PathBuf::from("./downloads"),
+            auto_update: false,
+            autostart: false,
+            shortcut_url: None,
+            notifications_enabled: true,
+            play_sound: true,
+            open_folder_on_receive: false,
+            clipboard_sync: true,
+            language: Language::En,
+            custom_host: None,
+            quickshare_enabled: true,
+            quickshare_visibility: QuickShareVisibility::Visible,
+            quickshare_auto_accept: false,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
+            config_path: None,
+        };
+
+        assert!(config.is_valid_api_token("master-token-abc"));
+        assert!(!config.is_valid_api_token(""));
+        assert!(!config.is_valid_api_token("wrong-token"));
+
+        let issued = config.issue_device_token("  iPhone 16  ");
+        assert_eq!(issued.label, "iPhone 16");
+        assert_eq!(issued.id.len(), 16);
+        assert_eq!(issued.token.len(), 64);
+        assert!(config.is_valid_api_token(&issued.token));
+        assert!(config.is_valid_api_token("master-token-abc"));
+
+        let blank_label = config.issue_device_token("   ");
+        assert_eq!(blank_label.label, "Paired Device");
+
+        // Cap enforcement at MAX_DEVICE_TOKENS
+        for idx in 0..(MAX_DEVICE_TOKENS + 5) {
+            config.issue_device_token(format!("Device {}", idx));
+        }
+        assert_eq!(config.device_tokens.len(), MAX_DEVICE_TOKENS);
+
+        // Revoking rotates master token and wipes all issued device tokens
+        let new_master = config.revoke_all_tokens();
+        assert_ne!(new_master, "master-token-abc");
+        assert!(config.device_tokens.is_empty());
+        assert!(config.is_valid_api_token(&new_master));
+        assert!(!config.is_valid_api_token("master-token-abc"));
+        assert!(!config.is_valid_api_token(&issued.token));
     }
 }

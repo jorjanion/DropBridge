@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+pub mod auth;
 pub mod autostart;
 pub mod cli;
 pub mod clipboard;

@@ -35,12 +35,12 @@ pub async fn auth_middleware(
         }
     };
 
-    let expected_token = {
+    let is_valid = {
         let conf = state.config.read().await;
-        conf.token.clone()
+        conf.is_valid_api_token(token)
     };
 
-    if token != expected_token {
+    if !is_valid {
         return Err((
             StatusCode::UNAUTHORIZED,
             axum::Json(json!({
@@ -71,6 +71,7 @@ mod tests {
             device_name: "TestPC".to_string(),
             port: 53317,
             token: "secret123".to_string(),
+            device_tokens: Vec::new(),
             download_dir: PathBuf::from("./downloads"),
             auto_update: false,
             autostart: false,
@@ -86,6 +87,7 @@ mod tests {
             quickshare_auto_accept: false,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
+            config_path: None,
         };
         let (state, _rx) = AppState::new(config);
         let router = create_router(state);
@@ -106,6 +108,7 @@ mod tests {
             device_name: "TestPC".to_string(),
             port: 53317,
             token: "secret123".to_string(),
+            device_tokens: Vec::new(),
             download_dir: PathBuf::from("./downloads"),
             auto_update: false,
             autostart: false,
@@ -121,6 +124,7 @@ mod tests {
             quickshare_auto_accept: false,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
+            config_path: None,
         };
         let (state, _rx) = AppState::new(config);
         let router = create_router(state);
@@ -138,5 +142,80 @@ mod tests {
         let json_val: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
         assert_eq!(json_val["status"], "ok");
         assert_eq!(json_val["device_name"], "TestPC");
+    }
+
+    #[tokio::test]
+    async fn test_auth_middleware_accepts_device_token_and_rejects_after_revocation() {
+        let mut config = AppConfig {
+            device_name: "TestPC".to_string(),
+            port: 53317,
+            token: "secret123".to_string(),
+            device_tokens: Vec::new(),
+            download_dir: PathBuf::from("./downloads"),
+            auto_update: false,
+            autostart: false,
+            shortcut_url: None,
+            notifications_enabled: true,
+            play_sound: true,
+            open_folder_on_receive: false,
+            clipboard_sync: false,
+            language: Language::En,
+            custom_host: None,
+            quickshare_enabled: false,
+            quickshare_visibility: crate::config::QuickShareVisibility::Invisible,
+            quickshare_auto_accept: false,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
+            config_path: None,
+        };
+        let device = config.issue_device_token("Test Phone");
+        let (state, _rx) = AppState::new(config);
+        let router = create_router(state.clone());
+
+        // Empty bearer token is rejected with 401
+        let empty_req = Request::builder()
+            .method("GET")
+            .uri("/api/v1/clipboard")
+            .header(header::AUTHORIZATION, "Bearer ")
+            .body(Body::empty())
+            .unwrap();
+        let empty_resp = router.clone().oneshot(empty_req).await.unwrap();
+        assert_eq!(empty_resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Device token authenticates (reaches handler, which returns 403 because clipboard_sync is false)
+        let device_req = Request::builder()
+            .method("GET")
+            .uri("/api/v1/clipboard")
+            .header(header::AUTHORIZATION, format!("Bearer {}", device.token))
+            .body(Body::empty())
+            .unwrap();
+        let device_resp = router.clone().oneshot(device_req).await.unwrap();
+        assert_eq!(device_resp.status(), StatusCode::FORBIDDEN);
+
+        // Revoking all tokens invalidates both master and device tokens immediately
+        let new_master = {
+            let mut conf = state.config.write().await;
+            conf.revoke_all_tokens()
+        };
+
+        for old_tok in ["secret123", device.token.as_str()] {
+            let req = Request::builder()
+                .method("GET")
+                .uri("/api/v1/clipboard")
+                .header(header::AUTHORIZATION, format!("Bearer {old_tok}"))
+                .body(Body::empty())
+                .unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        let fresh_req = Request::builder()
+            .method("GET")
+            .uri("/api/v1/clipboard")
+            .header(header::AUTHORIZATION, format!("Bearer {new_master}"))
+            .body(Body::empty())
+            .unwrap();
+        let fresh_resp = router.oneshot(fresh_req).await.unwrap();
+        assert_eq!(fresh_resp.status(), StatusCode::FORBIDDEN);
     }
 }

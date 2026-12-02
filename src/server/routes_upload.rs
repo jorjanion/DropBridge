@@ -203,6 +203,7 @@ mod tests {
             device_name: "TestPC".to_string(),
             port: 53317,
             token: "secret123".to_string(),
+            device_tokens: Vec::new(),
             download_dir: temp_dir.clone(),
             auto_update: false,
             autostart: false,
@@ -218,6 +219,7 @@ mod tests {
             quickshare_auto_accept: false,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
+            config_path: None,
         };
 
         let (state, _rx) = AppState::new(config);
