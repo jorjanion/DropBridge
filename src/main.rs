@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 pub mod autostart;
+pub mod cli;
 pub mod clipboard;
 pub mod config;
 pub mod i18n;
@@ -30,6 +31,22 @@ use updater::AutoUpdater;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let cli_args = match cli::parse_args(std::env::args()) {
+        Ok(cli::CliAction::Run(args)) => args,
+        Ok(cli::CliAction::PrintHelp) => {
+            println!("{}", cli::help_text());
+            return Ok(());
+        }
+        Ok(cli::CliAction::PrintVersion) => {
+            println!("{}", cli::version_text());
+            return Ok(());
+        }
+        Err(msg) => {
+            eprintln!("{}", msg);
+            std::process::exit(2);
+        }
+    };
+
     // Initialize tracing subscriber for logging
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -155,10 +172,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let _ = AutostartManager::set_enabled(true);
     }
 
-    let start_minimized = should_start_in_tray(std::env::args());
-
-    // Start Native UI Window thread (starts visible unless launched with --minimized)
-    win_ui::start_ui_thread(config_arc.clone(), start_minimized);
+    // Start Native UI Window thread (starts visible unless launched with --tray / --minimized)
+    win_ui::start_ui_thread(config_arc.clone(), cli_args.start_in_tray);
 
     // Set up System Tray & command channel
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<TrayCommand>(32);
@@ -234,26 +249,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     info!("DropBridge stopped.");
     Ok(())
-}
-
-fn should_start_in_tray<I, S>(args: I) -> bool
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    args.into_iter()
-        .skip(1)
-        .any(|arg| matches!(arg.as_ref(), "--tray" | "--minimized"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::should_start_in_tray;
-
-    #[test]
-    fn test_should_start_in_tray_flags() {
-        assert!(!should_start_in_tray(["drop-bridge"]));
-        assert!(should_start_in_tray(["drop-bridge", "--tray"]));
-        assert!(should_start_in_tray(["drop-bridge", "--minimized"]));
-    }
 }
