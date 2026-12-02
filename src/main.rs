@@ -177,7 +177,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 let conf = config_arc.read().await;
                 let primary_host = conf.resolve_primary_host();
                 let pair_url = QrManager::pairing_url(&primary_host, conf.port, &conf.token);
-                info!("Opening pairing portal: {}", pair_url);
+                info!(
+                    "Opening pairing portal: http://{}:{}/setup",
+                    primary_host, conf.port
+                );
                 NotificationManager::open_directory(&std::path::PathBuf::from(&pair_url));
             }
             TrayCommand::OpenDownloads => {

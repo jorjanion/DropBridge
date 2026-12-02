@@ -6,17 +6,20 @@ pub mod routes_upload;
 
 use crate::config::AppConfig;
 use axum::{
-    Router,
+    Json, Router,
+    body::Body,
     extract::DefaultBodyLimit,
-    middleware::from_fn_with_state,
+    http::{HeaderValue, Request, header},
+    middleware::{Next, from_fn, from_fn_with_state},
+    response::Response,
     routing::{get, post},
 };
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{RwLock, broadcast, watch};
 use tokio::task::JoinHandle;
-use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing::{error, info};
 
@@ -50,19 +53,38 @@ impl AppState {
     }
 }
 
-pub fn create_router(state: AppState) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+async fn auth_verify_handler() -> Json<Value> {
+    Json(json!({
+        "status": "ok",
+        "authenticated": true
+    }))
+}
 
+async fn security_headers_middleware(req: Request<Body>, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    resp
+}
+
+pub fn create_router(state: AppState) -> Router {
     // Public routes (no auth required)
     let public_routes = Router::new()
         .route("/", get(routes_setup::root_redirect_handler))
         .route("/api/v1/ping", get(routes_ping::ping_handler))
         .route("/setup", get(routes_setup::setup_page_handler))
-        .route("/setup/pair-url", get(routes_setup::pair_url_handler))
-        .route("/setup/qr.png", get(routes_setup::qr_image_handler))
         .route(
             "/shortcut/Drop_Bridge.shortcut",
             get(routes_setup::shortcut_download_handler),
@@ -70,6 +92,7 @@ pub fn create_router(state: AppState) -> Router {
 
     // Protected API routes (Bearer token required)
     let protected_routes = Router::new()
+        .route("/api/v1/auth/verify", get(auth_verify_handler))
         .route(
             "/api/v1/upload",
             post(routes_upload::upload_handler).layer(DefaultBodyLimit::disable()),
@@ -79,13 +102,13 @@ pub fn create_router(state: AppState) -> Router {
             post(routes_clipboard::set_clipboard_handler)
                 .get(routes_clipboard::get_clipboard_handler),
         )
-        .layer(axum::middleware::from_fn(
-            |req: axum::http::Request<axum::body::Body>, next: axum::middleware::Next| async move {
+        .route_layer(from_fn(
+            |req: Request<Body>, next: Next| async move {
                 crate::updater::AutoUpdater::record_activity();
                 next.run(req).await
             },
         ))
-        .layer(from_fn_with_state(
+        .route_layer(from_fn_with_state(
             state.clone(),
             middleware::auth_middleware,
         ));
@@ -93,7 +116,7 @@ pub fn create_router(state: AppState) -> Router {
     Router::new()
         .merge(public_routes)
         .merge(protected_routes)
-        .layer(cors)
+        .layer(from_fn(security_headers_middleware))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -326,5 +349,61 @@ mod tests {
         assert!(mgr.bound_addrs().is_empty());
         assert!(tokio::net::TcpStream::connect(addr1).await.is_err());
         assert!(tokio::net::TcpStream::connect(addr2).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_unauthenticated_token_endpoints_are_removed_and_security_headers_present() {
+        use axum::http::StatusCode;
+        use tower::ServiceExt;
+
+        let (state, _rx) = AppState::new(test_config());
+        let app = create_router(state);
+
+        for removed in ["/setup/pair-url", "/setup/qr.png"] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(removed).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{removed} should be removed");
+        }
+
+        let setup_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/setup").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(setup_resp.status(), StatusCode::OK);
+        let headers = setup_resp.headers();
+        assert!(headers.get("access-control-allow-origin").is_none());
+        assert_eq!(headers.get(header::REFERRER_POLICY).unwrap(), "no-referrer");
+        assert_eq!(headers.get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+        assert_eq!(headers.get(header::X_FRAME_OPTIONS).unwrap(), "DENY");
+        assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
+        assert!(headers.get(header::CONTENT_SECURITY_POLICY).is_some());
+
+        let unauth_verify = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/auth/verify")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_verify.status(), StatusCode::UNAUTHORIZED);
+
+        let auth_verify = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/auth/verify")
+                    .header(header::AUTHORIZATION, "Bearer secret123")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(auth_verify.status(), StatusCode::OK);
     }
 }

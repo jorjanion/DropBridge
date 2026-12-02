@@ -1,13 +1,11 @@
-use crate::qr::QrManager;
 use crate::server::AppState;
 use axum::{
-    Json,
     extract::{Query, State},
-    http::{StatusCode, header},
-    response::{Html, IntoResponse, Redirect, Response},
+    http::header,
+    response::{Html, IntoResponse, Redirect},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 pub const DEFAULT_SHORTCUT_ICLOUD_URL: &str =
     "https://www.icloud.com/shortcuts/fec06d32321c4284b96f76457f296206";
@@ -1072,35 +1070,13 @@ pub async fn setup_page_handler(
         setup_script = SETUP_SCRIPT
     );
 
-    Html(html)
-}
-
-pub async fn pair_url_handler(State(state): State<AppState>) -> Json<Value> {
-    let conf = state.config.read().await;
-    let primary_host = conf.resolve_primary_host();
-
-    let url = QrManager::pairing_url(&primary_host, conf.port, &conf.token);
-
-    Json(json!({
-        "device_name": conf.device_name,
-        "ip": primary_host,
-        "port": conf.port,
-        "url": url,
-        "token": conf.token,
-        "custom_host": conf.custom_host,
-        "endpoints": crate::config::AppConfig::get_available_endpoints()
-    }))
-}
-
-pub async fn qr_image_handler(State(state): State<AppState>) -> Result<Response, StatusCode> {
-    let conf = state.config.read().await;
-    let primary_host = conf.resolve_primary_host();
-
-    let url = QrManager::pairing_url(&primary_host, conf.port, &conf.token);
-    let png_bytes =
-        QrManager::render_png(&url, 300).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    Ok(([(header::CONTENT_TYPE, "image/png")], png_bytes).into_response())
+    (
+        [(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+        )],
+        Html(html),
+    )
 }
 
 pub async fn shortcut_download_handler() -> impl IntoResponse {
