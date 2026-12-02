@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-02
+
+### Added
+* Added an **Android / Web** tab to the `/setup` web portal with direct multi-file upload (with live upload progress) and bidirectional clipboard sync over HTTP, enabling file and text transfers from Android Chrome/Brave over both LAN and Tailscale/VPN without installing an app (GitHub Issues #1, #2).
+* Added automatic platform detection on `/setup` so iOS devices open the Apple Shortcuts setup tab by default while Android and desktop browsers open the Android / Web transfer tab, along with in-page guidance for native Android Quick Share on local Wi-Fi.
+* Added translations for the new Android / Web setup portal strings across all 8 supported languages (`src/i18n.rs`).
+
+### Security
+* Prevented `/setup` from embedding the server authentication token in page payloads when accessed without a valid `token` query parameter.
+
+### Fixed
+* Defined the missing `--surface` CSS variable on `/setup` for the network endpoint selector card.
+
 ## [1.3.0] - 2026-12-02
 
 ### Added
