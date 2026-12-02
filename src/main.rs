@@ -155,7 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let _ = AutostartManager::set_enabled(true);
     }
 
-    let start_minimized = std::env::args().any(|arg| arg == "--minimized");
+    let start_minimized = should_start_in_tray(std::env::args());
 
     // Start Native UI Window thread (starts visible unless launched with --minimized)
     win_ui::start_ui_thread(config_arc.clone(), start_minimized);
@@ -234,4 +234,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     info!("DropBridge stopped.");
     Ok(())
+}
+
+fn should_start_in_tray<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .skip(1)
+        .any(|arg| matches!(arg.as_ref(), "--tray" | "--minimized"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_start_in_tray;
+
+    #[test]
+    fn test_should_start_in_tray_flags() {
+        assert!(!should_start_in_tray(["drop-bridge"]));
+        assert!(should_start_in_tray(["drop-bridge", "--tray"]));
+        assert!(should_start_in_tray(["drop-bridge", "--minimized"]));
+    }
 }

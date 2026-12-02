@@ -194,6 +194,9 @@ fn run_tray_loop(
 
     info!("System Tray initialized successfully with native icon and context menu");
 
+    #[cfg(target_os = "linux")]
+    win_ui::show_if_not_minimized();
+
     // Event loop for tray clicks and menu selections
     let menu_channel = MenuEvent::receiver();
     let tray_channel = TrayIconEvent::receiver();

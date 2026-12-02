@@ -685,11 +685,13 @@ pub mod win_ui {
     use gtk::gdk_pixbuf::prelude::*;
     use gtk::prelude::*;
     use std::cell::RefCell;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, OnceLock};
     use tokio::sync::RwLock;
     use tracing::error;
 
     static CONFIG_STATE: OnceLock<Arc<RwLock<AppConfig>>> = OnceLock::new();
+    static START_MINIMIZED: AtomicBool = AtomicBool::new(false);
 
     const LINUX_CSS: &str = r#"
         window.dropbridge-window {
@@ -974,8 +976,15 @@ pub mod win_ui {
         }
     }
 
-    pub fn start_ui_thread(config: Arc<RwLock<AppConfig>>, _start_minimized: bool) {
+    pub fn start_ui_thread(config: Arc<RwLock<AppConfig>>, start_minimized: bool) {
+        START_MINIMIZED.store(start_minimized, Ordering::SeqCst);
         let _ = CONFIG_STATE.set(config);
+    }
+
+    pub fn show_if_not_minimized() {
+        if !START_MINIMIZED.load(Ordering::SeqCst) {
+            show_window();
+        }
     }
 
     pub fn show_window() {
