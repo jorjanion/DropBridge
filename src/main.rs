@@ -173,6 +173,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<TrayCommand>(32);
     let _tray_thread = TrayManager::spawn_tray(config_arc.clone(), cmd_tx);
 
+    // Periodically refresh pairing state when the active pairing token expires
+    let pairing_refresh = state.pairing.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            if pairing_refresh.is_expired_or_empty() {
+                win_ui::refresh_pairing_state();
+            }
+        }
+    });
+
     info!("DropBridge is active in system tray. Zero-config ready!");
 
     // Main event loop handling system tray commands
@@ -207,6 +220,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     let strings = crate::i18n::t(conf.language);
                     NotificationManager::notify_message(strings.ui_title, strings.token_copied);
                 }
+            }
+            TrayCommand::RegenerateToken => {
+                let lang = {
+                    let mut conf = config_arc.write().await;
+                    conf.revoke_all_tokens();
+                    let _ = conf.save();
+                    conf.language
+                };
+                state.pairing.rotate();
+                win_ui::refresh_pairing_state();
+                let strings = crate::i18n::t(lang);
+                NotificationManager::notify_message(strings.ui_title, strings.token_regenerated);
             }
             TrayCommand::ToggleAutostart => {
                 let is_enabled = AutostartManager::is_enabled();

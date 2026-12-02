@@ -72,6 +72,7 @@ pub struct Translations {
     pub tray_open: &'static str,
     pub tray_downloads: &'static str,
     pub tray_copy_token: &'static str,
+    pub tray_regenerate_token: &'static str,
     pub tray_browser: &'static str,
     pub tray_settings: &'static str,
     pub tray_autostart: &'static str,
@@ -86,6 +87,7 @@ pub struct Translations {
     pub tray_exit: &'static str,
     pub tray_tooltip: &'static str,
     pub token_copied: &'static str,
+    pub token_regenerated: &'static str,
 
     // UI Window
     pub ui_title: &'static str,
@@ -97,6 +99,7 @@ pub struct Translations {
     pub ui_btn_token: &'static str,
     pub ui_btn_browser: &'static str,
     pub ui_btn_minimize: &'static str,
+    pub ui_btn_regenerate_token: &'static str,
 
     // Notifications
     pub notif_file_received_title: &'static str,
@@ -156,6 +159,7 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     tray_open: "📱 Open Drop Bridge",
     tray_downloads: "📂 Open Downloads",
     tray_copy_token: "📋 Copy Token",
+    tray_regenerate_token: "🔄 Regenerate Token",
     tray_browser: "🌐 Open in Browser",
     tray_settings: "⚙️ Settings",
     tray_autostart: "Start with Windows",
@@ -170,6 +174,7 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     tray_exit: "❌ Exit",
     tray_tooltip: "Drop Bridge - Online",
     token_copied: "Security token copied to clipboard",
+    token_regenerated: "Security tokens regenerated. Previously paired devices have been revoked.",
 
     ui_title: "Drop Bridge",
     ui_status_online: "● Online  -  Ready to receive",
@@ -180,6 +185,7 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     ui_btn_token: "Copy Token",
     ui_btn_browser: "Open in Browser",
     ui_btn_minimize: "Minimize to Tray",
+    ui_btn_regenerate_token: "Regenerate Token",
 
     notif_file_received_title: "Drop Bridge - File received",
     notif_clipboard_title: "Drop Bridge - Clipboard",
@@ -236,6 +242,7 @@ pub const ES_TRANSLATIONS: Translations = Translations {
     tray_open: "📱 Abrir Drop Bridge",
     tray_downloads: "📂 Abrir descargas",
     tray_copy_token: "📋 Copiar token",
+    tray_regenerate_token: "🔄 Regenerar token",
     tray_browser: "🌐 Abrir en navegador",
     tray_settings: "⚙️ Ajustes",
     tray_autostart: "Iniciar con Windows",
@@ -250,6 +257,7 @@ pub const ES_TRANSLATIONS: Translations = Translations {
     tray_exit: "❌ Salir",
     tray_tooltip: "Drop Bridge - En línea",
     token_copied: "Token copiado al portapapeles",
+    token_regenerated: "Tokens de seguridad regenerados. Se ha revocado el acceso a los dispositivos anteriores.",
 
     ui_title: "Drop Bridge",
     ui_status_online: "● En línea  -  Listo para recibir",
@@ -260,6 +268,7 @@ pub const ES_TRANSLATIONS: Translations = Translations {
     ui_btn_token: "Copiar Token",
     ui_btn_browser: "Abrir en Navegador",
     ui_btn_minimize: "Minimizar a la Bandeja",
+    ui_btn_regenerate_token: "Regenerar Token",
 
     notif_file_received_title: "Drop Bridge - Archivo recibido",
     notif_clipboard_title: "Drop Bridge - Portapapeles",
@@ -316,6 +325,7 @@ pub const ZH_TRANSLATIONS: Translations = Translations {
     tray_open: "📱 打开 Drop Bridge",
     tray_downloads: "📂 打开下载文件夹",
     tray_copy_token: "📋 复制令牌",
+    tray_regenerate_token: "🔄 重新生成令牌",
     tray_browser: "🌐 在浏览器中打开",
     tray_settings: "⚙️ 设置",
     tray_autostart: "开机自启动",
@@ -330,6 +340,7 @@ pub const ZH_TRANSLATIONS: Translations = Translations {
     tray_exit: "❌ 退出",
     tray_tooltip: "Drop Bridge - 在线",
     token_copied: "安全令牌已复制到剪贴板",
+    token_regenerated: "安全令牌已重新生成，先前已配对的设备访问权限已撤销。",
 
     ui_title: "Drop Bridge",
     ui_status_online: "● 在线  -  随时准备接收",
@@ -340,6 +351,7 @@ pub const ZH_TRANSLATIONS: Translations = Translations {
     ui_btn_token: "复制令牌",
     ui_btn_browser: "在浏览器中打开",
     ui_btn_minimize: "最小化到托盘",
+    ui_btn_regenerate_token: "重新生成令牌",
 
     notif_file_received_title: "Drop Bridge - 已收到文件",
     notif_clipboard_title: "Drop Bridge - 剪贴板",
@@ -396,6 +408,7 @@ pub const PT_TRANSLATIONS: Translations = Translations {
     tray_open: "📱 Abrir Drop Bridge",
     tray_downloads: "📂 Abrir Downloads",
     tray_copy_token: "📋 Copiar Token",
+    tray_regenerate_token: "🔄 Regenerar Token",
     tray_browser: "🌐 Abrir no Navegador",
     tray_settings: "⚙️ Configurações",
     tray_autostart: "Iniciar com o Windows",
@@ -410,6 +423,7 @@ pub const PT_TRANSLATIONS: Translations = Translations {
     tray_exit: "❌ Sair",
     tray_tooltip: "Drop Bridge - Online",
     token_copied: "Token copiado para a área de transferência",
+    token_regenerated: "Tokens de segurança regenerados. O acesso dos dispositivos anteriores foi revogado.",
 
     ui_title: "Drop Bridge",
     ui_status_online: "● Online  -  Pronto para receber",
@@ -420,6 +434,7 @@ pub const PT_TRANSLATIONS: Translations = Translations {
     ui_btn_token: "Copiar Token",
     ui_btn_browser: "Abrir no Navegador",
     ui_btn_minimize: "Minimizar para a Bandeja",
+    ui_btn_regenerate_token: "Regenerar Token",
 
     notif_file_received_title: "Drop Bridge - Arquivo recebido",
     notif_clipboard_title: "Drop Bridge - Área de Transferência",
@@ -476,6 +491,7 @@ pub const FR_TRANSLATIONS: Translations = Translations {
     tray_open: "📱 Ouvrir Drop Bridge",
     tray_downloads: "📂 Ouvrir les Téléchargements",
     tray_copy_token: "📋 Copier le Jeton",
+    tray_regenerate_token: "🔄 Régénérer le Jeton",
     tray_browser: "🌐 Ouvrir dans le Navigateur",
     tray_settings: "⚙️ Paramètres",
     tray_autostart: "Lancer avec Windows",
@@ -490,6 +506,7 @@ pub const FR_TRANSLATIONS: Translations = Translations {
     tray_exit: "❌ Quitter",
     tray_tooltip: "Drop Bridge - En ligne",
     token_copied: "Jeton de sécurité copié dans le presse-papiers",
+    token_regenerated: "Jetons de sécurité régénérés. L'accès des appareils précédents a été révoqué.",
 
     ui_title: "Drop Bridge",
     ui_status_online: "● En ligne  -  Prêt à recevoir",
@@ -500,6 +517,7 @@ pub const FR_TRANSLATIONS: Translations = Translations {
     ui_btn_token: "Copier le Jeton",
     ui_btn_browser: "Ouvrir dans le Navigateur",
     ui_btn_minimize: "Réduire dans la Barre des Tâches",
+    ui_btn_regenerate_token: "Régénérer le Jeton",
 
     notif_file_received_title: "Drop Bridge - Fichier reçu",
     notif_clipboard_title: "Drop Bridge - Presse-papiers",
@@ -556,6 +574,7 @@ pub const DE_TRANSLATIONS: Translations = Translations {
     tray_open: "📱 Drop Bridge öffnen",
     tray_downloads: "📂 Downloads öffnen",
     tray_copy_token: "📋 Token kopieren",
+    tray_regenerate_token: "🔄 Token neu generieren",
     tray_browser: "🌐 Im Browser öffnen",
     tray_settings: "⚙️ Einstellungen",
     tray_autostart: "Mit Windows starten",
@@ -570,6 +589,7 @@ pub const DE_TRANSLATIONS: Translations = Translations {
     tray_exit: "❌ Beenden",
     tray_tooltip: "Drop Bridge - Online",
     token_copied: "Token in die Zwischenablage kopiert",
+    token_regenerated: "Sicherheitstokens neu generiert. Zuvor gekoppelte Geräte wurden widerrufen.",
 
     ui_title: "Drop Bridge",
     ui_status_online: "● Online  -  Bereit zum Empfangen",
@@ -580,6 +600,7 @@ pub const DE_TRANSLATIONS: Translations = Translations {
     ui_btn_token: "Token kopieren",
     ui_btn_browser: "Im Browser öffnen",
     ui_btn_minimize: "In den Infobereich minimieren",
+    ui_btn_regenerate_token: "Token neu generieren",
 
     notif_file_received_title: "Drop Bridge - Datei empfangen",
     notif_clipboard_title: "Drop Bridge - Zwischenablage",
@@ -636,6 +657,7 @@ pub const IT_TRANSLATIONS: Translations = Translations {
     tray_open: "📱 Apri Drop Bridge",
     tray_downloads: "📂 Apri Download",
     tray_copy_token: "📋 Copia Token",
+    tray_regenerate_token: "🔄 Rigenera Token",
     tray_browser: "🌐 Apri nel Browser",
     tray_settings: "⚙️ Impostazioni",
     tray_autostart: "Avvia con Windows",
@@ -650,6 +672,7 @@ pub const IT_TRANSLATIONS: Translations = Translations {
     tray_exit: "❌ Esci",
     tray_tooltip: "Drop Bridge - Online",
     token_copied: "Token copiato negli appunti",
+    token_regenerated: "Token di sicurezza rigenerati. I dispositivi associati in precedenza sono stati revocati.",
 
     ui_title: "Drop Bridge",
     ui_status_online: "● Online  -  Pronto a ricevere",
@@ -660,6 +683,7 @@ pub const IT_TRANSLATIONS: Translations = Translations {
     ui_btn_token: "Copia Token",
     ui_btn_browser: "Apri nel Browser",
     ui_btn_minimize: "Riduci nella Barra delle Applicazioni",
+    ui_btn_regenerate_token: "Rigenera Token",
 
     notif_file_received_title: "Drop Bridge - File ricevuto",
     notif_clipboard_title: "Drop Bridge - Appunti",
@@ -716,6 +740,7 @@ pub const JA_TRANSLATIONS: Translations = Translations {
     tray_open: "📱 Drop Bridge を開く",
     tray_downloads: "📂 ダウンロードを開く",
     tray_copy_token: "📋 トークンをコピー",
+    tray_regenerate_token: "🔄 トークンを再生成",
     tray_browser: "🌐 ブラウザで開く",
     tray_settings: "⚙️ 設定",
     tray_autostart: "Windows 起動時に実行",
@@ -730,6 +755,7 @@ pub const JA_TRANSLATIONS: Translations = Translations {
     tray_exit: "❌ 終了",
     tray_tooltip: "Drop Bridge - オンライン",
     token_copied: "トークンをクリップボードにコピーしました",
+    token_regenerated: "セキュリティトークンを再生成しました。以前ペアリングされたデバイスは失効しました。",
 
     ui_title: "Drop Bridge",
     ui_status_online: "● オンライン  -  受信待機中",
@@ -740,6 +766,7 @@ pub const JA_TRANSLATIONS: Translations = Translations {
     ui_btn_token: "トークンをコピー",
     ui_btn_browser: "ブラウザで開く",
     ui_btn_minimize: "トレイに最小化",
+    ui_btn_regenerate_token: "トークンを再生成",
 
     notif_file_received_title: "Drop Bridge - ファイルを受信しました",
     notif_clipboard_title: "Drop Bridge - クリップボード",
@@ -860,6 +887,9 @@ mod tests {
         for &lang in Language::ALL {
             let tr = t(lang);
             assert!(!tr.tray_open.is_empty());
+            assert!(!tr.tray_regenerate_token.is_empty());
+            assert!(!tr.token_regenerated.is_empty());
+            assert!(!tr.ui_btn_regenerate_token.is_empty());
             assert!(!tr.ui_title.is_empty());
             assert!(!tr.notif_file_received_title.is_empty());
             assert!(!tr.update_offline.is_empty());

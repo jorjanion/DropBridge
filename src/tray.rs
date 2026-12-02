@@ -15,6 +15,7 @@ pub enum TrayCommand {
     PairDevice,
     OpenDownloads,
     CopyToken,
+    RegenerateToken,
     ToggleAutostart,
     ToggleQuickShare(bool),
     ReloadNetwork,
@@ -101,6 +102,7 @@ fn run_tray_loop(
     let open_item = MenuItem::new(strings.tray_open, true, None);
     let dl_item = MenuItem::new(strings.tray_downloads, true, None);
     let token_item = MenuItem::new(strings.tray_copy_token, true, None);
+    let regen_item = MenuItem::new(strings.tray_regenerate_token, true, None);
     let web_item = MenuItem::new(strings.tray_browser, true, None);
     let sep2 = PredefinedMenuItem::separator();
 
@@ -174,6 +176,7 @@ fn run_tray_loop(
     let open_id = open_item.id().clone();
     let dl_id = dl_item.id().clone();
     let token_id = token_item.id().clone();
+    let regen_id = regen_item.id().clone();
     let web_id = web_item.id().clone();
 
     let autostart_id = autostart_item.id().clone();
@@ -193,6 +196,7 @@ fn run_tray_loop(
         &open_item,
         &dl_item,
         &token_item,
+        &regen_item,
         &web_item,
         &sep2,
         &settings_submenu,
@@ -263,6 +267,8 @@ fn run_tray_loop(
                     let strings = t(conf.language);
                     NotificationManager::notify_message(strings.ui_title, strings.token_copied);
                 }
+            } else if event.id == regen_id {
+                let _ = cmd_tx.blocking_send(TrayCommand::RegenerateToken);
             } else if event.id == web_id {
                 let _ = cmd_tx.blocking_send(TrayCommand::PairDevice);
             } else if event.id == autostart_id {
@@ -333,6 +339,7 @@ fn run_tray_loop(
                     open_item.set_text(new_strings.tray_open);
                     dl_item.set_text(new_strings.tray_downloads);
                     token_item.set_text(new_strings.tray_copy_token);
+                    regen_item.set_text(new_strings.tray_regenerate_token);
                     web_item.set_text(new_strings.tray_browser);
                     settings_submenu.set_text(new_strings.tray_settings);
                     autostart_item.set_text(new_strings.tray_autostart);

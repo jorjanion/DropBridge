@@ -36,6 +36,7 @@ pub mod win_ui {
     const BTN_COPY_TOKEN: usize = 102;
     const BTN_OPEN_BROWSER: usize = 103;
     const BTN_MINIMIZE: usize = 104;
+    const BTN_REGENERATE_TOKEN: usize = 105;
 
     struct UiState {
         config: Arc<RwLock<AppConfig>>,
@@ -128,6 +129,7 @@ pub mod win_ui {
                     set_btn(BTN_COPY_TOKEN, strings.ui_btn_token);
                     set_btn(BTN_OPEN_BROWSER, strings.ui_btn_browser);
                     set_btn(BTN_MINIMIZE, strings.ui_btn_minimize);
+                    set_btn(BTN_REGENERATE_TOKEN, strings.ui_btn_regenerate_token);
 
                     InvalidateRect(hwnd, std::ptr::null(), 1);
                 }
@@ -275,9 +277,9 @@ pub mod win_ui {
 
             RegisterClassExW(&wnd_class);
 
-            // Window size 480 x 620 centered
+            // Window size 480 x 665 centered
             let win_w = 480;
-            let win_h = 620;
+            let win_h = 665;
             let screen_w = windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(0);
             let screen_h = windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(1);
             let win_x = (screen_w - win_w) / 2;
@@ -465,11 +467,32 @@ pub mod win_ui {
                     );
                     SendMessageW(btn4, WM_SETFONT, font as WPARAM, 1);
 
+                    // Button 5: Regenerate Token
+                    let txt_regen = OsStr::new(strings.ui_btn_regenerate_token)
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect::<Vec<_>>();
+                    let btn5 = CreateWindowExW(
+                        0,
+                        btn_class.as_ptr(),
+                        txt_regen.as_ptr(),
+                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
+                        40,
+                        570,
+                        380,
+                        36,
+                        hwnd,
+                        BTN_REGENERATE_TOKEN as HMENU,
+                        h_instance,
+                        std::ptr::null_mut(),
+                    );
+                    SendMessageW(btn5, WM_SETFONT, font as WPARAM, 1);
+
                     0
                 }
 
                 WM_COMMAND => {
-                    let id = wparam;
+                    let id = wparam & 0xFFFF;
                     if let Some(state) = GLOBAL_STATE.get() {
                         match id {
                             BTN_OPEN_DOWNLOADS => {
@@ -494,6 +517,21 @@ pub mod win_ui {
                             }
                             BTN_MINIMIZE => {
                                 ShowWindow(hwnd, SW_HIDE);
+                            }
+                            BTN_REGENERATE_TOKEN => {
+                                let lang = {
+                                    let mut conf = state.config.blocking_write();
+                                    conf.revoke_all_tokens();
+                                    let _ = conf.save();
+                                    conf.language
+                                };
+                                state.pairing.rotate();
+                                refresh_pairing_state();
+                                let strings = crate::i18n::t(lang);
+                                NotificationManager::notify_message(
+                                    strings.ui_title,
+                                    strings.token_regenerated,
+                                );
                             }
                             _ => {}
                         }
@@ -767,6 +805,7 @@ pub mod win_ui {
         btn_token: gtk::Button,
         btn_browser: gtk::Button,
         btn_minimize: gtk::Button,
+        btn_regenerate: gtk::Button,
         last_pairing_url: String,
     }
 
@@ -805,7 +844,7 @@ pub mod win_ui {
 
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_title("Drop Bridge");
-        window.set_default_size(420, 560);
+        window.set_default_size(420, 605);
         window.set_resizable(false);
         window.set_position(gtk::WindowPosition::Center);
         window.style_context().add_class("dropbridge-window");
@@ -874,6 +913,9 @@ pub mod win_ui {
         row2.pack_start(&btn_browser, true, true, 0);
         row2.pack_start(&btn_minimize, true, true, 0);
 
+        let btn_regenerate = gtk::Button::with_label("");
+        btn_regenerate.style_context().add_class("dropbridge-btn");
+
         let footer_label = gtk::Label::new(None);
         footer_label.set_halign(gtk::Align::Center);
         footer_label.set_margin_top(6);
@@ -887,6 +929,7 @@ pub mod win_ui {
         root.pack_start(&url_label, false, false, 0);
         root.pack_start(&row1, false, false, 0);
         root.pack_start(&row2, false, false, 0);
+        root.pack_start(&btn_regenerate, false, false, 0);
         root.pack_start(&footer_label, false, false, 0);
 
         window.add(&root);
@@ -929,6 +972,21 @@ pub mod win_ui {
             }
         });
 
+        btn_regenerate.connect_clicked(|_| {
+            if let (Some(cfg), Some(pairing)) = (CONFIG_STATE.get(), PAIRING_STATE.get()) {
+                let lang = {
+                    let mut conf = cfg.blocking_write();
+                    conf.revoke_all_tokens();
+                    let _ = conf.save();
+                    conf.language
+                };
+                pairing.rotate();
+                refresh_pairing_state();
+                let strings = crate::i18n::t(lang);
+                NotificationManager::notify_message(strings.ui_title, strings.token_regenerated);
+            }
+        });
+
         LinuxUiWidgets {
             window,
             title_label,
@@ -942,6 +1000,7 @@ pub mod win_ui {
             btn_token,
             btn_browser,
             btn_minimize,
+            btn_regenerate,
             last_pairing_url: String::new(),
         }
     }
@@ -978,6 +1037,7 @@ pub mod win_ui {
         ui.btn_token.set_label(strings.ui_btn_token);
         ui.btn_browser.set_label(strings.ui_btn_browser);
         ui.btn_minimize.set_label(strings.ui_btn_minimize);
+        ui.btn_regenerate.set_label(strings.ui_btn_regenerate_token);
 
         if force_qr || ui.last_pairing_url != pair_url {
             match QrManager::render_png(&pair_url, 240) {
