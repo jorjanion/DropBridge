@@ -292,6 +292,7 @@ mod tests {
             quickshare_enabled: true,
             quickshare_visibility: QuickShareVisibility::Visible,
             quickshare_auto_accept: false,
+            quickshare_port: None,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
             config_path: None,

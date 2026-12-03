@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <service>
   <short>Drop Bridge</short>
-  <description>Drop Bridge local file transfer HTTP server (default TCP port 53317, configurable via port in config.json).</description>
+  <description>Drop Bridge local file transfer HTTP server (53317/tcp) and Android Quick Share listener (53318/tcp, mDNS 5353/udp).</description>
   <port protocol="tcp" port="53317"/>
+  <port protocol="tcp" port="53318"/>
+  <port protocol="udp" port="5353"/>
 </service>

@@ -1,23 +1,40 @@
-use crate::config::{AppConfig, QuickShareVisibility};
+use crate::config::{AppConfig, DEFAULT_QUICKSHARE_PORT, QuickShareVisibility};
 use crate::server::ServerEvent;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::{RwLock, broadcast};
+use std::time::Duration;
+use tokio::sync::{RwLock, broadcast, mpsc};
 use tracing::info;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuickSharePeer {
+    pub id: String,
+    pub name: String,
+    pub ip: String,
+    pub port: String,
+}
 
 #[cfg(feature = "quickshare")]
 mod native {
     use super::*;
     use crate::clipboard::ClipboardManager;
     use rqs_lib::channel::{ChannelAction, ChannelDirection, ChannelMessage, TransferType};
-    use rqs_lib::{RQS, State, Visibility};
+    use rqs_lib::{EndpointInfo, OutboundPayload, RQS, SendInfo, State, Visibility};
     use std::sync::Mutex;
     use tokio::sync::watch;
     use tracing::{debug, error, warn};
 
+    enum QuickShareControl {
+        StartDiscovery(broadcast::Sender<EndpointInfo>),
+        StopDiscovery,
+        Shutdown,
+    }
+
     pub struct NativeQuickShare {
         visibility_sender: Arc<Mutex<watch::Sender<Visibility>>>,
-        shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
+        send_tx: mpsc::Sender<SendInfo>,
+        control_tx: mpsc::Sender<QuickShareControl>,
     }
 
     impl NativeQuickShare {
@@ -25,32 +42,79 @@ mod native {
             config: Arc<RwLock<AppConfig>>,
             event_tx: broadcast::Sender<ServerEvent>,
         ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-            let (download_dir, initial_vis) = {
+            let (download_dir, initial_vis, preferred_port) = {
                 let conf = config.read().await;
-                (conf.download_dir.clone(), map_visibility(conf.quickshare_visibility))
+                (
+                    conf.download_dir.clone(),
+                    map_visibility(conf.quickshare_visibility),
+                    conf.quickshare_port.unwrap_or(DEFAULT_QUICKSHARE_PORT),
+                )
             };
 
-            debug!(?download_dir, ?initial_vis, "Initializing RQS instance");
-            let mut rqs = RQS::new(initial_vis, None, Some(download_dir.clone()));
+            debug!(
+                ?download_dir,
+                ?initial_vis,
+                preferred_port,
+                "Initializing RQS instance"
+            );
+            let mut rqs = RQS::new(
+                initial_vis,
+                Some(preferred_port as u32),
+                Some(download_dir.clone()),
+            );
+            let (send_tx, mut ble_rx) = match rqs.run().await {
+                Ok(channels) => channels,
+                Err(err) => {
+                    warn!(
+                        preferred_port,
+                        error = %err,
+                        "Failed to start Quick Share on preferred port; falling back to ephemeral port"
+                    );
+                    rqs = RQS::new(initial_vis, None, Some(download_dir.clone()));
+                    rqs.run()
+                        .await
+                        .map_err(|e| format!("Failed to start Quick Share core: {}", e))?
+                }
+            };
+
             let visibility_sender = rqs.visibility_sender.clone();
             let message_sender = rqs.message_sender.clone();
-
-            let (_send_tx, _ble_rx) = rqs.run().await.map_err(|e| {
-                format!("Failed to start Quick Share core: {}", e)
-            })?;
 
             info!("Quick Share (Nearby Share) listener started");
 
             let mut msg_rx = message_sender.subscribe();
-            let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+            let (control_tx, mut control_rx) = mpsc::channel::<QuickShareControl>(16);
 
             tokio::spawn(async move {
                 loop {
                     tokio::select! {
-                        _ = &mut shutdown_rx => {
-                            info!("Stopping Quick Share listener...");
-                            rqs.stop().await;
-                            break;
+                        ctrl = control_rx.recv() => {
+                            match ctrl {
+                                Some(QuickShareControl::StartDiscovery(tx)) => {
+                                    if let Err(e) = rqs.discovery(tx) {
+                                        warn!("Failed to start Quick Share discovery: {}", e);
+                                    }
+                                }
+                                Some(QuickShareControl::StopDiscovery) => {
+                                    rqs.stop_discovery();
+                                }
+                                Some(QuickShareControl::Shutdown) | None => {
+                                    info!("Stopping Quick Share listener...");
+                                    rqs.stop().await;
+                                    break;
+                                }
+                            }
+                        }
+                        ble = ble_rx.recv() => {
+                            match ble {
+                                Ok(()) => {
+                                    debug!("Quick Share BLE nearby sharing advertisement detected");
+                                }
+                                Err(broadcast::error::RecvError::Lagged(n)) => {
+                                    debug!("Quick Share BLE channel lagged by {} events", n);
+                                }
+                                Err(broadcast::error::RecvError::Closed) => {}
+                            }
                         }
                         recv = msg_rx.recv() => {
                             match recv {
@@ -76,7 +140,8 @@ mod native {
 
             Ok(Self {
                 visibility_sender,
-                shutdown_tx: Some(shutdown_tx),
+                send_tx,
+                control_tx,
             })
         }
 
@@ -86,13 +151,102 @@ mod native {
                 guard.send_modify(|v| *v = mapped);
             }
         }
+
+        pub async fn discover_peers(&self, duration: Duration) -> Result<Vec<QuickSharePeer>, String> {
+            let (tx, mut rx) = broadcast::channel::<EndpointInfo>(32);
+            self.control_tx
+                .send(QuickShareControl::StartDiscovery(tx))
+                .await
+                .map_err(|_| "Quick Share listener is not running".to_string())?;
+
+            let mut peers: HashMap<String, QuickSharePeer> = HashMap::new();
+            let deadline = tokio::time::sleep(duration);
+            tokio::pin!(deadline);
+
+            loop {
+                tokio::select! {
+                    _ = &mut deadline => break,
+                    evt = rx.recv() => {
+                        match evt {
+                            Ok(info) => {
+                                if info.present == Some(true) {
+                                    if let Some(peer) = peer_from_endpoint_info(&info) {
+                                        peers.insert(peer.id.clone(), peer);
+                                    }
+                                } else {
+                                    peers.remove(&info.id);
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                }
+            }
+
+            let _ = self.control_tx.send(QuickShareControl::StopDiscovery).await;
+
+            let mut result: Vec<QuickSharePeer> = peers.into_values().collect();
+            result.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+            Ok(result)
+        }
+
+        pub async fn send_files(
+            &self,
+            peer: &QuickSharePeer,
+            files: Vec<PathBuf>,
+        ) -> Result<(), String> {
+            let file_strs: Vec<String> = files
+                .into_iter()
+                .filter(|p| p.is_file())
+                .map(|p| p.to_string_lossy().to_string())
+                .collect();
+
+            if file_strs.is_empty() {
+                return Err("No valid files selected to send".to_string());
+            }
+
+            let info = SendInfo {
+                id: peer.id.clone(),
+                name: peer.name.clone(),
+                addr: format!("{}:{}", peer.ip, peer.port),
+                ob: OutboundPayload::Files(file_strs),
+            };
+
+            self.send_tx
+                .send(info)
+                .await
+                .map_err(|_| "Quick Share outbound channel is closed".to_string())
+        }
+    }
+
+    pub(super) fn peer_from_endpoint_info(info: &EndpointInfo) -> Option<QuickSharePeer> {
+        if info.present != Some(true) {
+            return None;
+        }
+        let ip = info.ip.as_deref()?.trim();
+        let port = info.port.as_deref()?.trim();
+        if ip.is_empty() || port.is_empty() {
+            return None;
+        }
+        let name = info
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Android device")
+            .to_string();
+        Some(QuickSharePeer {
+            id: info.id.clone(),
+            name,
+            ip: ip.to_string(),
+            port: port.to_string(),
+        })
     }
 
     impl Drop for NativeQuickShare {
         fn drop(&mut self) {
-            if let Some(tx) = self.shutdown_tx.take() {
-                let _ = tx.send(());
-            }
+            let _ = self.control_tx.try_send(QuickShareControl::Shutdown);
         }
     }
 
@@ -120,13 +274,32 @@ mod native {
         if msg.direction != ChannelDirection::LibToFront {
             return;
         }
-        if msg.rtype != Some(TransferType::Inbound) {
-            return;
-        }
 
         let Some(state) = msg.state else {
             return;
         };
+
+        if msg.rtype == Some(TransferType::Outbound) {
+            match state {
+                State::WaitingForUserConsent => {
+                    info!(id = %msg.id, "Quick Share outbound transfer waiting for remote acceptance");
+                }
+                State::Finished => {
+                    info!(id = %msg.id, "Quick Share outbound transfer finished");
+                }
+                State::Rejected | State::Cancelled | State::Disconnected => {
+                    info!(id = %msg.id, state = ?state, "Quick Share outbound transfer ended");
+                }
+                _ => {
+                    debug!(id = %msg.id, state = ?state, "Quick Share outbound state transition");
+                }
+            }
+            return;
+        }
+
+        if msg.rtype != Some(TransferType::Inbound) {
+            return;
+        }
 
         match state {
             State::WaitingForUserConsent => {
@@ -341,6 +514,36 @@ impl QuickShareManager {
         }
     }
 
+    pub async fn discover_peers(&self, duration: Duration) -> Result<Vec<QuickSharePeer>, String> {
+        #[cfg(feature = "quickshare")]
+        {
+            self.inner.discover_peers(duration).await
+        }
+
+        #[cfg(not(feature = "quickshare"))]
+        {
+            let _ = duration;
+            Err("Quick Share is not enabled in this build".to_string())
+        }
+    }
+
+    pub async fn send_files(
+        &self,
+        peer: &QuickSharePeer,
+        files: Vec<PathBuf>,
+    ) -> Result<(), String> {
+        #[cfg(feature = "quickshare")]
+        {
+            self.inner.send_files(peer, files).await
+        }
+
+        #[cfg(not(feature = "quickshare"))]
+        {
+            let _ = (peer, files);
+            Err("Quick Share is not enabled in this build".to_string())
+        }
+    }
+
     pub fn is_supported() -> bool {
         cfg!(feature = "quickshare")
     }
@@ -392,5 +595,43 @@ mod tests {
         let summary = build_clipboard_summary(&long);
         assert_eq!(summary.chars().count(), 60);
         assert!(summary.ends_with("..."));
+    }
+
+    #[cfg(feature = "quickshare")]
+    #[test]
+    fn test_peer_from_endpoint_info_filters_incomplete_and_absent() {
+        use rqs_lib::{DeviceType, EndpointInfo};
+
+        let valid = EndpointInfo {
+            fullname: "abc._FC9F5ED42C8A._tcp.local.".to_string(),
+            id: "192.168.1.42:40123".to_string(),
+            name: Some("  Xiaomi 11 Lite  ".to_string()),
+            ip: Some("192.168.1.42".to_string()),
+            port: Some("40123".to_string()),
+            rtype: Some(DeviceType::Phone),
+            present: Some(true),
+        };
+        let peer = native::peer_from_endpoint_info(&valid).unwrap();
+        assert_eq!(
+            peer,
+            QuickSharePeer {
+                id: "192.168.1.42:40123".to_string(),
+                name: "Xiaomi 11 Lite".to_string(),
+                ip: "192.168.1.42".to_string(),
+                port: "40123".to_string(),
+            }
+        );
+
+        let absent = EndpointInfo {
+            present: Some(false),
+            ..valid.clone()
+        };
+        assert!(native::peer_from_endpoint_info(&absent).is_none());
+
+        let missing_port = EndpointInfo {
+            port: Some("   ".to_string()),
+            ..valid
+        };
+        assert!(native::peer_from_endpoint_info(&missing_port).is_none());
     }
 }
