@@ -163,6 +163,11 @@ const SETUP_SCRIPT: &str = r#"
         if (activeToken) {
             stripPairFromLinks();
             setStatus(iosAuthStatus, '', false);
+            if (typeof loadSharedFiles === 'function') {
+                loadSharedFiles();
+            }
+        } else if (typeof renderSharedFiles === 'function') {
+            renderSharedFiles([]);
         }
         updateIosConnectTarget();
     }
@@ -421,6 +426,119 @@ const SETUP_SCRIPT: &str = r#"
             xhr.send(formData);
         });
     }
+
+    const sharedFilesList = document.getElementById('shared-files-list');
+    const sharedFilesEmpty = document.getElementById('shared-files-empty');
+    const sharedStatus = document.getElementById('shared-status');
+    const btnRefreshShared = document.getElementById('btn-refresh-shared');
+
+    function renderSharedFiles(files) {
+        if (!sharedFilesList || !sharedFilesEmpty) return;
+        sharedFilesList.innerHTML = '';
+        if (!Array.isArray(files) || files.length === 0) {
+            sharedFilesEmpty.style.display = 'block';
+            return;
+        }
+        sharedFilesEmpty.style.display = 'none';
+        files.forEach(function (file) {
+            const row = document.createElement('div');
+            row.className = 'shared-item';
+
+            const meta = document.createElement('div');
+            meta.className = 'shared-meta';
+            const nameEl = document.createElement('div');
+            nameEl.className = 'file-name';
+            nameEl.textContent = file.filename;
+            const sizeEl = document.createElement('div');
+            sizeEl.className = 'file-size';
+            sizeEl.textContent = formatSize(file.size_bytes || 0);
+            meta.appendChild(nameEl);
+            meta.appendChild(sizeEl);
+
+            const dlBtn = document.createElement('button');
+            dlBtn.type = 'button';
+            dlBtn.className = 'btn-download';
+            dlBtn.textContent = strings.downloadBtn || 'Download';
+            dlBtn.addEventListener('click', async function () {
+                const tok = getToken();
+                if (!tok) {
+                    setStatus(sharedStatus, strings.invalidToken || 'Missing token', true);
+                    return;
+                }
+                dlBtn.disabled = true;
+                setStatus(sharedStatus, '', false);
+                try {
+                    const resp = await fetch('/api/v1/shared/' + encodeURIComponent(file.id) + '/ticket', {
+                        method: 'POST',
+                        headers: { 'Authorization': 'Bearer ' + tok }
+                    });
+                    if (resp.status === 401) {
+                        clearSavedToken();
+                        applyAuthState('', '', false);
+                        setStatus(sharedStatus, strings.invalidToken || 'Invalid token', true);
+                    } else if (resp.ok) {
+                        const res = await resp.json();
+                        if (res && res.download_url) {
+                            const a = document.createElement('a');
+                            a.href = res.download_url;
+                            a.download = file.filename;
+                            document.body.appendChild(a);
+                            a.click();
+                            a.remove();
+                        }
+                    } else {
+                        const errBody = await resp.json().catch(function () { return {}; });
+                        setStatus(sharedStatus, (strings.errorPrefix || 'Error:') + ' ' + (errBody.message || ('HTTP ' + resp.status)), true);
+                        loadSharedFiles();
+                    }
+                } catch (e) {
+                    setStatus(sharedStatus, (strings.errorPrefix || 'Error:') + ' ' + e.message, true);
+                } finally {
+                    dlBtn.disabled = false;
+                }
+            });
+
+            row.appendChild(meta);
+            row.appendChild(dlBtn);
+            sharedFilesList.appendChild(row);
+        });
+    }
+
+    async function loadSharedFiles() {
+        const tok = getToken();
+        if (!tok) {
+            renderSharedFiles([]);
+            return;
+        }
+        try {
+            const resp = await fetch('/api/v1/shared', {
+                method: 'GET',
+                headers: { 'Authorization': 'Bearer ' + tok }
+            });
+            if (resp.status === 401) {
+                clearSavedToken();
+                applyAuthState('', '', false);
+                return;
+            }
+            if (resp.ok) {
+                const payload = await resp.json();
+                renderSharedFiles((payload && payload.files) || []);
+            }
+        } catch (_) {}
+    }
+
+    if (btnRefreshShared) {
+        btnRefreshShared.addEventListener('click', function () {
+            setStatus(sharedStatus, '', false);
+            loadSharedFiles();
+        });
+    }
+
+    setInterval(function () {
+        if (document.visibilityState === 'visible' && getToken()) {
+            loadSharedFiles();
+        }
+    }, 5000);
 
     const clipboardText = document.getElementById('clipboard-text');
     const btnSendText = document.getElementById('btn-send-text');
@@ -819,7 +937,10 @@ pub async fn setup_page_handler(
             "invalidToken": strings.setup_web_invalid_token,
             "clipboardDisabled": strings.setup_web_clipboard_disabled,
             "clipboardEmpty": strings.setup_web_clipboard_empty,
-            "clipboardCopied": strings.setup_web_clipboard_copied
+            "clipboardCopied": strings.setup_web_clipboard_copied,
+            "downloadBtn": strings.setup_web_download_btn,
+            "downloadEmpty": strings.setup_web_download_empty,
+            "refreshBtn": strings.setup_web_refresh_btn
         }
     })
     .to_string()
@@ -993,6 +1114,60 @@ pub async fn setup_page_handler(
             font-size: 14px;
             font-weight: 700;
             margin: 0 0 10px 0;
+        }}
+        .section-header {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 10px;
+        }}
+        .section-header .web-section-title {{
+            margin: 0;
+        }}
+        .btn-mini {{
+            border: 1px solid var(--border);
+            background: var(--card-bg);
+            color: var(--text);
+            border-radius: 8px;
+            padding: 5px 10px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }}
+        .shared-empty {{
+            font-size: 13px;
+            color: var(--text-muted);
+            line-height: 1.45;
+        }}
+        .shared-item {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 10px;
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+        }}
+        .shared-meta {{
+            min-width: 0;
+            flex: 1;
+        }}
+        .btn-download {{
+            flex-shrink: 0;
+            border: none;
+            border-radius: 8px;
+            padding: 7px 12px;
+            font-size: 13px;
+            font-weight: 600;
+            background: var(--primary);
+            color: #ffffff;
+            cursor: pointer;
+        }}
+        .btn-download:disabled {{
+            opacity: 0.6;
+            cursor: not-allowed;
         }}
         .token-box {{
             background: rgba(245, 158, 11, 0.1);
@@ -1258,6 +1433,16 @@ pub async fn setup_page_handler(
                 <div id="upload-status" class="status-msg" role="status" aria-live="polite"></div>
             </div>
 
+            <div class="web-section" id="shared-files-section">
+                <div class="section-header">
+                    <div class="web-section-title">{web_download_title}</div>
+                    <button type="button" id="btn-refresh-shared" class="btn-mini">{web_refresh_btn}</button>
+                </div>
+                <div id="shared-files-list" class="file-list"></div>
+                <div id="shared-files-empty" class="shared-empty">{web_download_empty}</div>
+                <div id="shared-status" class="status-msg" role="status" aria-live="polite"></div>
+            </div>
+
             <div class="web-section">
                 <div class="web-section-title">{web_clipboard_title}</div>
                 <textarea id="clipboard-text" class="textarea" rows="3" placeholder="{web_clipboard_placeholder}"></textarea>
@@ -1327,6 +1512,9 @@ pub async fn setup_page_handler(
         web_files_title = strings.setup_web_files_title,
         web_drop_hint = strings.setup_web_drop_hint,
         web_send_files = strings.setup_web_send_files,
+        web_download_title = strings.setup_web_download_title,
+        web_refresh_btn = strings.setup_web_refresh_btn,
+        web_download_empty = strings.setup_web_download_empty,
         web_clipboard_title = strings.setup_web_clipboard_title,
         web_clipboard_placeholder = strings.setup_web_clipboard_placeholder,
         web_send_text = strings.setup_web_send_text,
@@ -1503,6 +1691,8 @@ mod tests {
         assert!(html.contains(r#"id="panel-ios" style="display:none;""#));
         assert!(html.contains("/api/v1/upload"));
         assert!(html.contains("/api/v1/clipboard"));
+        assert!(html.contains(r#"id="shared-files-list""#));
+        assert!(html.contains("/api/v1/shared"));
         assert!(html.contains("Quick Share"));
         assert!(!html.contains("my_secret_123"));
     }

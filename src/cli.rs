@@ -1,7 +1,10 @@
+use std::path::PathBuf;
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CliArgs {
     pub start_in_tray: bool,
     pub bind_addresses: Vec<String>,
+    pub send_files: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +59,26 @@ where
                 let value = &s["--bind=".len()..];
                 push_bind_values(value, &mut parsed.bind_addresses)?;
             }
+            "--send" => {
+                let value = iter.next().ok_or_else(|| {
+                    format!(
+                        "--send requires a file path\n\n{}",
+                        help_text()
+                    )
+                })?;
+                let trimmed = value.as_ref().trim();
+                if trimmed.is_empty() {
+                    return Err(format!("--send requires a non-empty file path\n\n{}", help_text()));
+                }
+                parsed.send_files.push(PathBuf::from(trimmed));
+            }
+            _ if s.starts_with("--send=") => {
+                let trimmed = s["--send=".len()..].trim();
+                if trimmed.is_empty() {
+                    return Err(format!("--send requires a non-empty file path\n\n{}", help_text()));
+                }
+                parsed.send_files.push(PathBuf::from(trimmed));
+            }
             other => {
                 return Err(format!("Unknown argument: '{}'\n\n{}", other, help_text()));
             }
@@ -76,6 +99,7 @@ pub fn help_text() -> String {
          --minimized            Alias for --tray (kept for autostart compatibility)\n  \
          --bind <ADDR|IFACE>    Bind HTTP server to this IP or interface name (repeatable or\n                         \
                                 comma-separated, e.g. --bind tailscale0 --bind zt0)\n  \
+         --send <PATH>          Share a file to download from your phone (repeatable)\n  \
          -h, --help             Print this help message and exit\n  \
          -V, --version          Print version information and exit",
         env!("CARGO_PKG_VERSION")
@@ -99,6 +123,7 @@ mod tests {
             CliAction::Run(CliArgs {
                 start_in_tray: false,
                 bind_addresses: Vec::new(),
+                send_files: Vec::new(),
             })
         );
     }
@@ -110,6 +135,7 @@ mod tests {
             CliAction::Run(CliArgs {
                 start_in_tray: true,
                 bind_addresses: Vec::new(),
+                send_files: Vec::new(),
             })
         );
         assert_eq!(
@@ -117,6 +143,7 @@ mod tests {
             CliAction::Run(CliArgs {
                 start_in_tray: true,
                 bind_addresses: Vec::new(),
+                send_files: Vec::new(),
             })
         );
     }
@@ -128,6 +155,7 @@ mod tests {
             CliAction::Run(CliArgs {
                 start_in_tray: false,
                 bind_addresses: vec!["tailscale0".to_string(), "zt0".to_string()],
+                send_files: Vec::new(),
             })
         );
         assert_eq!(
@@ -135,8 +163,34 @@ mod tests {
             CliAction::Run(CliArgs {
                 start_in_tray: false,
                 bind_addresses: vec!["100.80.1.5".to_string(), "10.147.20.12".to_string()],
+                send_files: Vec::new(),
             })
         );
+    }
+
+    #[test]
+    fn test_parse_send_flags() {
+        assert_eq!(
+            parse_args([
+                "drop-bridge",
+                "--send",
+                "/tmp/a.png",
+                "--send=/tmp/b.pdf",
+            ])
+            .unwrap(),
+            CliAction::Run(CliArgs {
+                start_in_tray: false,
+                bind_addresses: Vec::new(),
+                send_files: vec![PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/b.pdf")],
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_send_missing_value_returns_error() {
+        assert!(parse_args(["drop-bridge", "--send"]).is_err());
+        assert!(parse_args(["drop-bridge", "--send="]).is_err());
+        assert!(parse_args(["drop-bridge", "--send", "   "]).is_err());
     }
 
     #[test]
@@ -187,6 +241,7 @@ mod tests {
         assert!(help.contains("--tray"));
         assert!(help.contains("--minimized"));
         assert!(help.contains("--bind"));
+        assert!(help.contains("--send"));
         assert!(help.contains("-h, --help"));
         assert!(help.contains("-V, --version"));
     }

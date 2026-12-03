@@ -153,6 +153,17 @@ pub struct Translations {
     pub setup_web_clipboard_copied: &'static str,
     pub setup_pairing_expired: &'static str,
     pub setup_ios_auth_required: &'static str,
+    pub tray_send_files: &'static str,
+    pub tray_send_quickshare: &'static str,
+    pub tray_clear_shared: &'static str,
+    pub setup_web_download_title: &'static str,
+    pub setup_web_download_empty: &'static str,
+    pub setup_web_download_btn: &'static str,
+    pub setup_web_refresh_btn: &'static str,
+    pub notif_files_shared_fmt: &'static str,
+    pub notif_quickshare_searching: &'static str,
+    pub notif_quickshare_none_found: &'static str,
+    pub notif_quickshare_sent_fmt: &'static str,
 }
 
 pub const EN_TRANSLATIONS: Translations = Translations {
@@ -236,6 +247,17 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_copied: "Loaded PC clipboard.",
     setup_pairing_expired: "This pairing link has expired or was already used. Scan a fresh QR code from Drop Bridge.",
     setup_ios_auth_required: "Scan a fresh QR code or enter a valid token in the Web tab before linking the Shortcut.",
+    tray_send_files: "📤 Send Files to Phone...",
+    tray_send_quickshare: "📡 Send via Quick Share (Android)...",
+    tray_clear_shared: "🧹 Clear Shared Files",
+    setup_web_download_title: "Files from PC",
+    setup_web_download_empty: "No files shared from this PC yet. Choose 'Send Files to Phone' in the tray menu or launch with --send.",
+    setup_web_download_btn: "Download",
+    setup_web_refresh_btn: "Refresh",
+    notif_files_shared_fmt: "{} file(s) ready to download on your phone.",
+    notif_quickshare_searching: "Searching for nearby Android Quick Share devices...",
+    notif_quickshare_none_found: "No nearby Quick Share device found. Enable Quick Share visibility (Everyone) on your phone, or download the files from the web portal.",
+    notif_quickshare_sent_fmt: "Sending {} file(s) via Quick Share to {}...",
 };
 
 pub const ES_TRANSLATIONS: Translations = Translations {
@@ -319,6 +341,17 @@ pub const ES_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_copied: "Portapapeles del PC cargado.",
     setup_pairing_expired: "Este enlace de vinculación ha caducado o ya se ha usado. Escanea un nuevo código QR desde Drop Bridge.",
     setup_ios_auth_required: "Escanea un nuevo código QR o introduce un token válido en la pestaña Web antes de vincular el Atajo.",
+    tray_send_files: "📤 Enviar archivos al móvil...",
+    tray_send_quickshare: "📡 Enviar por Quick Share (Android)...",
+    tray_clear_shared: "🧹 Vaciar archivos compartidos",
+    setup_web_download_title: "Archivos desde el PC",
+    setup_web_download_empty: "Aún no hay archivos compartidos desde este PC. Usa 'Enviar archivos al móvil' en la bandeja o inicia con --send.",
+    setup_web_download_btn: "Descargar",
+    setup_web_refresh_btn: "Actualizar",
+    notif_files_shared_fmt: "{} archivo(s) listo(s) para descargar en tu móvil.",
+    notif_quickshare_searching: "Buscando dispositivos Android Quick Share cercanos...",
+    notif_quickshare_none_found: "No se encontró ningún dispositivo Quick Share cercano. Activa la visibilidad (Todos) en Quick Share en tu móvil, o descarga los archivos desde el portal web.",
+    notif_quickshare_sent_fmt: "Enviando {} archivo(s) por Quick Share a {}...",
 };
 
 pub const ZH_TRANSLATIONS: Translations = Translations {
@@ -402,6 +435,17 @@ pub const ZH_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_copied: "已加载电脑剪贴板。",
     setup_pairing_expired: "此配对链接已过期或已被使用。请从 Drop Bridge 重新扫描新的二维码。",
     setup_ios_auth_required: "请先扫描新的二维码，或在网页标签页中输入有效令牌后再关联快捷指令。",
+    tray_send_files: "📤 发送文件到手机...",
+    tray_send_quickshare: "📡 通过 Quick Share 发送 (Android)...",
+    tray_clear_shared: "🧹 清空共享文件",
+    setup_web_download_title: "来自电脑的文件",
+    setup_web_download_empty: "此电脑暂未分享文件。请在托盘菜单中选择“发送文件到手机”或使用 --send 参数启动。",
+    setup_web_download_btn: "下载",
+    setup_web_refresh_btn: "刷新",
+    notif_files_shared_fmt: "{} 个文件已准备好在手机上下载。",
+    notif_quickshare_searching: "正在搜索附近的 Android Quick Share 设备...",
+    notif_quickshare_none_found: "未找到附近的 Quick Share 设备。请在手机上开启 Quick Share 可见性（所有人），或从网页端直接下载。",
+    notif_quickshare_sent_fmt: "正在通过 Quick Share 发送 {} 个文件到 {}...",
 };
 
 pub const PT_TRANSLATIONS: Translations = Translations {
@@ -485,6 +529,17 @@ pub const PT_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_copied: "Área de transferência do PC carregada.",
     setup_pairing_expired: "Este link de pareamento expirou ou já foi usado. Escaneie um novo código QR no Drop Bridge.",
     setup_ios_auth_required: "Escaneie um novo código QR ou insira um token válido na aba Web antes de vincular o Atalho.",
+    tray_send_files: "📤 Enviar arquivos para o celular...",
+    tray_send_quickshare: "📡 Enviar via Quick Share (Android)...",
+    tray_clear_shared: "🧹 Limpar arquivos compartilhados",
+    setup_web_download_title: "Arquivos do PC",
+    setup_web_download_empty: "Nenhum arquivo compartilhado deste PC ainda. Escolha 'Enviar arquivos para o celular' na bandeja ou inicie com --send.",
+    setup_web_download_btn: "Baixar",
+    setup_web_refresh_btn: "Atualizar",
+    notif_files_shared_fmt: "{} arquivo(s) pronto(s) para baixar no seu celular.",
+    notif_quickshare_searching: "Procurando dispositivos Android Quick Share próximos...",
+    notif_quickshare_none_found: "Nenhum dispositivo Quick Share encontrado por perto. Ative a visibilidade (Todos) no Quick Share do celular ou baixe pelo portal web.",
+    notif_quickshare_sent_fmt: "Enviando {} arquivo(s) via Quick Share para {}...",
 };
 
 pub const FR_TRANSLATIONS: Translations = Translations {
@@ -568,6 +623,17 @@ pub const FR_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_copied: "Presse-papiers du PC chargé.",
     setup_pairing_expired: "Ce lien d'association a expiré ou a déjà été utilisé. Scannez un nouveau QR code depuis Drop Bridge.",
     setup_ios_auth_required: "Scannez un nouveau QR code ou saisissez un jeton valide dans l'onglet Web avant d'associer le Raccourci.",
+    tray_send_files: "📤 Envoyer des fichiers au téléphone...",
+    tray_send_quickshare: "📡 Envoyer via Quick Share (Android)...",
+    tray_clear_shared: "🧹 Vider les fichiers partagés",
+    setup_web_download_title: "Fichiers depuis le PC",
+    setup_web_download_empty: "Aucun fichier partagé depuis ce PC. Choisissez 'Envoyer des fichiers au téléphone' dans la barre ou lancez avec --send.",
+    setup_web_download_btn: "Télécharger",
+    setup_web_refresh_btn: "Actualiser",
+    notif_files_shared_fmt: "{} fichier(s) prêt(s) à télécharger sur votre téléphone.",
+    notif_quickshare_searching: "Recherche d'appareils Android Quick Share à proximité...",
+    notif_quickshare_none_found: "Aucun appareil Quick Share trouvé à proximité. Activez la visibilité (Tout le monde) sur votre téléphone, ou téléchargez depuis le portail web.",
+    notif_quickshare_sent_fmt: "Envoi de {} fichier(s) via Quick Share vers {}...",
 };
 
 pub const DE_TRANSLATIONS: Translations = Translations {
@@ -651,6 +717,17 @@ pub const DE_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_copied: "PC-Zwischenablage geladen.",
     setup_pairing_expired: "Dieser Kopplungslink ist abgelaufen oder wurde bereits verwendet. Scannen Sie einen neuen QR-Code in Drop Bridge.",
     setup_ios_auth_required: "Scannen Sie einen neuen QR-Code oder geben Sie im Web-Tab einen gültigen Token ein, bevor Sie den Kurzbefehl verknüpfen.",
+    tray_send_files: "📤 Dateien ans Handy senden...",
+    tray_send_quickshare: "📡 Per Quick Share senden (Android)...",
+    tray_clear_shared: "🧹 Geteilte Dateien leeren",
+    setup_web_download_title: "Dateien vom PC",
+    setup_web_download_empty: "Noch keine Dateien von diesem PC geteilt. Wähle 'Dateien ans Handy senden' im Tray-Menü oder starte mit --send.",
+    setup_web_download_btn: "Herunterladen",
+    setup_web_refresh_btn: "Aktualisieren",
+    notif_files_shared_fmt: "{} Datei(en) zum Download auf dem Handy bereit.",
+    notif_quickshare_searching: "Suche nach Android Quick Share-Geräten in der Nähe...",
+    notif_quickshare_none_found: "Kein Quick Share-Gerät in der Nähe gefunden. Aktiviere die Sichtbarkeit (Alle) auf deinem Handy oder lade die Dateien über das Webportal herunter.",
+    notif_quickshare_sent_fmt: "Sende {} Datei(en) per Quick Share an {}...",
 };
 
 pub const IT_TRANSLATIONS: Translations = Translations {
@@ -734,6 +811,17 @@ pub const IT_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_copied: "Appunti del PC caricati.",
     setup_pairing_expired: "Questo link di associazione è scaduto o è già stato utilizzato. Scansiona un nuovo codice QR da Drop Bridge.",
     setup_ios_auth_required: "Scansiona un nuovo codice QR o inserisci un token valido nella scheda Web prima di collegare il Comando.",
+    tray_send_files: "📤 Invia file al telefono...",
+    tray_send_quickshare: "📡 Invia tramite Quick Share (Android)...",
+    tray_clear_shared: "🧹 Svuota file condivisi",
+    setup_web_download_title: "File dal PC",
+    setup_web_download_empty: "Nessun file condiviso da questo PC. Scegli 'Invia file al telefono' nel menu della barra o avvia con --send.",
+    setup_web_download_btn: "Scarica",
+    setup_web_refresh_btn: "Aggiorna",
+    notif_files_shared_fmt: "{} file pronto/i per il download sul telefono.",
+    notif_quickshare_searching: "Ricerca di dispositivi Android Quick Share nelle vicinanze...",
+    notif_quickshare_none_found: "Nessun dispositivo Quick Share trovato nelle vicinanze. Attiva la visibilità (Tutti) su Quick Share dal telefono oppure scarica dal portale web.",
+    notif_quickshare_sent_fmt: "Invio di {} file tramite Quick Share a {}...",
 };
 
 pub const JA_TRANSLATIONS: Translations = Translations {
@@ -817,6 +905,17 @@ pub const JA_TRANSLATIONS: Translations = Translations {
     setup_web_clipboard_copied: "PCのクリップボードを読み込みました。",
     setup_pairing_expired: "このペアリングリンクは期限切れか、すでに使用されています。Drop Bridge から新しいQRコードをスキャンしてください。",
     setup_ios_auth_required: "ショートカットを連携する前に、新しいQRコードをスキャンするかWebタブで有効なトークンを入力してください。",
+    tray_send_files: "📤 スマホへファイルを送信...",
+    tray_send_quickshare: "📡 Quick Share で送信 (Android)...",
+    tray_clear_shared: "🧹 共有ファイルをクリア",
+    setup_web_download_title: "PCからのファイル",
+    setup_web_download_empty: "このPCから共有されたファイルはまだありません。トレイの「スマホへファイルを送信」を選ぶか、--send を指定して起動してください。",
+    setup_web_download_btn: "ダウンロード",
+    setup_web_refresh_btn: "更新",
+    notif_files_shared_fmt: "{} 件のファイルをスマホでダウンロードできます。",
+    notif_quickshare_searching: "近くの Android Quick Share デバイスを検索しています...",
+    notif_quickshare_none_found: "近くに Quick Share デバイスが見つかりませんでした。スマホで Quick Share の公開設定（全員）を有効にするか、Webポータルからダウンロードしてください。",
+    notif_quickshare_sent_fmt: "Quick Share で {} 件のファイルを {} へ送信しています...",
 };
 
 pub fn t(lang: Language) -> &'static Translations {
@@ -923,6 +1022,17 @@ mod tests {
             assert!(!tr.setup_web_clipboard_copied.is_empty());
             assert!(!tr.setup_pairing_expired.is_empty());
             assert!(!tr.setup_ios_auth_required.is_empty());
+            assert!(!tr.tray_send_files.is_empty());
+            assert!(!tr.tray_send_quickshare.is_empty());
+            assert!(!tr.tray_clear_shared.is_empty());
+            assert!(!tr.setup_web_download_title.is_empty());
+            assert!(!tr.setup_web_download_empty.is_empty());
+            assert!(!tr.setup_web_download_btn.is_empty());
+            assert!(!tr.setup_web_refresh_btn.is_empty());
+            assert!(!tr.notif_files_shared_fmt.is_empty());
+            assert!(!tr.notif_quickshare_searching.is_empty());
+            assert!(!tr.notif_quickshare_none_found.is_empty());
+            assert!(!tr.notif_quickshare_sent_fmt.is_empty());
         }
     }
 

@@ -13,6 +13,9 @@ use tray_icon::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 pub enum TrayCommand {
     PairDevice,
+    ShareFiles,
+    SendViaQuickShare,
+    ClearSharedFiles,
     OpenDownloads,
     CopyToken,
     RegenerateToken,
@@ -99,8 +102,16 @@ fn run_tray_loop(
     let header_item = MenuItem::new(header_title, false, None);
     let sep1 = PredefinedMenuItem::separator();
 
+    let quickshare_supported = QuickShareManager::is_supported();
     let open_item = MenuItem::new(strings.tray_open, true, None);
     let dl_item = MenuItem::new(strings.tray_downloads, true, None);
+    let send_files_item = MenuItem::new(strings.tray_send_files, true, None);
+    let send_quickshare_item = MenuItem::new(
+        strings.tray_send_quickshare,
+        quickshare_supported,
+        None,
+    );
+    let clear_shared_item = MenuItem::new(strings.tray_clear_shared, true, None);
     let token_item = MenuItem::new(strings.tray_copy_token, true, None);
     let regen_item = MenuItem::new(strings.tray_regenerate_token, true, None);
     let web_item = MenuItem::new(strings.tray_browser, true, None);
@@ -115,7 +126,6 @@ fn run_tray_loop(
         CheckMenuItem::new(strings.tray_open_folder, true, is_open_folder, None);
     let clipboard_item =
         CheckMenuItem::new(strings.tray_clipboard, true, is_clipboard, None);
-    let quickshare_supported = QuickShareManager::is_supported();
     let quickshare_item = CheckMenuItem::new(
         strings.tray_quickshare,
         quickshare_supported,
@@ -175,6 +185,9 @@ fn run_tray_loop(
 
     let open_id = open_item.id().clone();
     let dl_id = dl_item.id().clone();
+    let send_files_id = send_files_item.id().clone();
+    let send_quickshare_id = send_quickshare_item.id().clone();
+    let clear_shared_id = clear_shared_item.id().clone();
     let token_id = token_item.id().clone();
     let regen_id = regen_item.id().clone();
     let web_id = web_item.id().clone();
@@ -195,6 +208,9 @@ fn run_tray_loop(
         &sep1,
         &open_item,
         &dl_item,
+        &send_files_item,
+        &send_quickshare_item,
+        &clear_shared_item,
         &token_item,
         &regen_item,
         &web_item,
@@ -259,6 +275,12 @@ fn run_tray_loop(
             } else if event.id == dl_id {
                 let conf = config.blocking_read();
                 NotificationManager::open_directory(&conf.download_dir);
+            } else if event.id == send_files_id {
+                let _ = cmd_tx.blocking_send(TrayCommand::ShareFiles);
+            } else if event.id == send_quickshare_id {
+                let _ = cmd_tx.blocking_send(TrayCommand::SendViaQuickShare);
+            } else if event.id == clear_shared_id {
+                let _ = cmd_tx.blocking_send(TrayCommand::ClearSharedFiles);
             } else if event.id == token_id {
                 let conf = config.blocking_read();
                 if let Err(e) = ClipboardManager::set_text(&conf.token) {
@@ -338,6 +360,9 @@ fn run_tray_loop(
                     let new_strings = t(current_lang);
                     open_item.set_text(new_strings.tray_open);
                     dl_item.set_text(new_strings.tray_downloads);
+                    send_files_item.set_text(new_strings.tray_send_files);
+                    send_quickshare_item.set_text(new_strings.tray_send_quickshare);
+                    clear_shared_item.set_text(new_strings.tray_clear_shared);
                     token_item.set_text(new_strings.tray_copy_token);
                     regen_item.set_text(new_strings.tray_regenerate_token);
                     web_item.set_text(new_strings.tray_browser);
