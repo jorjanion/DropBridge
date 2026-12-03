@@ -2,6 +2,7 @@ pub mod middleware;
 pub mod routes_clipboard;
 pub mod routes_ping;
 pub mod routes_setup;
+pub mod routes_share;
 pub mod routes_upload;
 
 use crate::auth::{AuthRateLimiter, PairingManager};
@@ -43,6 +44,7 @@ pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
     pub pairing: Arc<PairingManager>,
     pub pair_rate_limiter: Arc<AuthRateLimiter>,
+    pub shared_files: Arc<routes_share::ShareStore>,
     pub event_tx: broadcast::Sender<ServerEvent>,
 }
 
@@ -60,6 +62,7 @@ impl AppState {
             config: Arc::new(RwLock::new(config)),
             pairing: Arc::new(pairing),
             pair_rate_limiter: Arc::new(AuthRateLimiter::new()),
+            shared_files: Arc::new(routes_share::ShareStore::new()),
             event_tx: tx,
         };
         (state, rx)
@@ -100,6 +103,10 @@ pub fn create_router(state: AppState) -> Router {
         .route("/setup", get(routes_setup::setup_page_handler))
         .route("/api/v1/pair/redeem", post(routes_setup::redeem_pairing_handler))
         .route(
+            "/api/v1/shared/download/{ticket}",
+            get(routes_share::download_by_ticket_handler),
+        )
+        .route(
             "/shortcut/Drop_Bridge.shortcut",
             get(routes_setup::shortcut_download_handler),
         );
@@ -115,6 +122,15 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/clipboard",
             post(routes_clipboard::set_clipboard_handler)
                 .get(routes_clipboard::get_clipboard_handler),
+        )
+        .route("/api/v1/shared", get(routes_share::list_shared_files_handler))
+        .route(
+            "/api/v1/shared/{id}",
+            axum::routing::delete(routes_share::remove_shared_file_handler),
+        )
+        .route(
+            "/api/v1/shared/{id}/ticket",
+            post(routes_share::create_download_ticket_handler),
         )
         .route_layer(from_fn(
             |req: Request<Body>, next: Next| async move {
