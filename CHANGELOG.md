@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-09
+
+### Added
+* Added bidirectional PC-to-phone file sharing via `/api/v1/shared` with short-lived, single-use download tickets and O(1) file streaming (`src/server/routes_share.rs`).
+* Added a **Files from PC** download section to the `/setup` Android / Web portal, native multi-file picker actions in the system tray (**Send Files to Phone...**, **Send via Quick Share (Android)...**, and **Clear Shared Files**), a repeatable `--send <PATH>` CLI flag, and translations across all 8 languages.
+* Added outbound PC-to-Android Quick Share peer discovery and file sending support (`src/quickshare/mod.rs`).
+* Added a **Regenerate Token** action in the desktop window (Windows and Linux) and system tray menu to rotate the master token, revoke all paired devices, and automatically refresh the pairing QR code (resolves GitHub Issue #14).
+
+### Security
+* Replaced static pairing links with ephemeral, single-use in-memory pairing tokens (`/setup?pair=...`, 10-minute TTL) exchanged via `POST /api/v1/pair/redeem` for per-device API tokens (resolves GitHub Issue #14).
+* Removed unauthenticated `/setup/pair-url` and `/setup/qr.png` endpoints, tightened CORS, added security response headers (`Referrer-Policy`, `Cache-Control`, `X-Frame-Options`, `X-Content-Type-Options`, and CSP on `/setup`), constant-time token comparison, pairing redemption rate limiting, and `0600` config file permissions on Unix (resolves GitHub Issue #14).
+
+### Fixed
+* Kept Quick Share `send_tx` and `ble_rx` channels alive, defaulted Quick Share TCP listening to predictable port `53318` (with automatic ephemeral fallback and configurable `quickshare_port`), enabled `rqs_lib=info` logging by default, and updated `resources/linux/drop-bridge.xml` to include ports `53318/tcp` and `5353/udp`.
+
 ## [1.4.0] - 2026-12-02
 
 ### Added
