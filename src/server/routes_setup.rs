@@ -166,8 +166,16 @@ const SETUP_SCRIPT: &str = r#"
             if (typeof loadSharedFiles === 'function') {
                 loadSharedFiles();
             }
-        } else if (typeof renderSharedFiles === 'function') {
-            renderSharedFiles([]);
+            if (typeof loadPeers === 'function') {
+                loadPeers();
+            }
+        } else {
+            if (typeof renderSharedFiles === 'function') {
+                renderSharedFiles([]);
+            }
+            if (typeof renderPeers === 'function') {
+                renderPeers([]);
+            }
         }
         updateIosConnectTarget();
     }
@@ -268,6 +276,9 @@ const SETUP_SCRIPT: &str = r#"
         const existing = getSavedToken();
         if (existing) {
             if (await verifyStoredToken(existing)) {
+                if (data.defaultTab === 'ios') {
+                    setTab('web');
+                }
                 applyAuthState(existing, '', false);
                 return;
             }
@@ -537,8 +548,61 @@ const SETUP_SCRIPT: &str = r#"
     setInterval(function () {
         if (document.visibilityState === 'visible' && getToken()) {
             loadSharedFiles();
+            loadPeers();
         }
     }, 5000);
+
+    const peersSection = document.getElementById('peers-section');
+    const peersList = document.getElementById('peers-list');
+
+    function renderPeers(peers) {
+        if (!peersSection || !peersList) return;
+        peersList.innerHTML = '';
+        if (!Array.isArray(peers) || peers.length === 0) {
+            peersSection.style.display = 'none';
+            return;
+        }
+        peersSection.style.display = 'block';
+        peers.forEach(function (peer) {
+            const row = document.createElement('div');
+            row.className = 'shared-item';
+
+            const meta = document.createElement('div');
+            meta.className = 'shared-meta';
+            const nameEl = document.createElement('div');
+            nameEl.className = 'file-name';
+            nameEl.textContent = peer.device_name || 'Drop Bridge';
+            meta.appendChild(nameEl);
+
+            const openLink = document.createElement('a');
+            openLink.className = 'btn-download';
+            openLink.style.textDecoration = 'none';
+            openLink.textContent = strings.peersOpen || 'Open';
+            openLink.href = 'http://' + peer.ip + ':' + peer.port + '/setup';
+
+            row.appendChild(meta);
+            row.appendChild(openLink);
+            peersList.appendChild(row);
+        });
+    }
+
+    async function loadPeers() {
+        const tok = getToken();
+        if (!tok) {
+            renderPeers([]);
+            return;
+        }
+        try {
+            const resp = await fetch('/api/v1/peers', {
+                method: 'GET',
+                headers: { 'Authorization': 'Bearer ' + tok }
+            });
+            if (resp.ok) {
+                const payload = await resp.json();
+                renderPeers((payload && payload.peers) || []);
+            }
+        } catch (_) {}
+    }
 
     const clipboardText = document.getElementById('clipboard-text');
     const btnSendText = document.getElementById('btn-send-text');
@@ -940,7 +1004,8 @@ pub async fn setup_page_handler(
             "clipboardCopied": strings.setup_web_clipboard_copied,
             "downloadBtn": strings.setup_web_download_btn,
             "downloadEmpty": strings.setup_web_download_empty,
-            "refreshBtn": strings.setup_web_refresh_btn
+            "refreshBtn": strings.setup_web_refresh_btn,
+            "peersOpen": strings.setup_web_peers_open
         }
     })
     .to_string()
@@ -1439,6 +1504,11 @@ pub async fn setup_page_handler(
                 <div id="clipboard-status" class="status-msg" role="status" aria-live="polite"></div>
                 <div id="clipboard-image-preview" style="display:none;"></div>
             </div>
+
+            <div class="web-section" id="peers-section" style="display:none;">
+                <div class="web-section-title">{web_peers_title}</div>
+                <div id="peers-list" class="file-list"></div>
+            </div>
         </div>
 
         <div id="panel-ios" style="{panel_ios_display}">
@@ -1500,6 +1570,7 @@ pub async fn setup_page_handler(
         web_clipboard_placeholder = strings.setup_web_clipboard_placeholder,
         web_send_text = strings.setup_web_send_text,
         web_get_clipboard = strings.setup_web_get_clipboard,
+        web_peers_title = strings.setup_web_peers_title,
         shortcut_install_url = escaped_install_url,
         btn_install = strings.setup_btn_install,
         btn_connect = strings.setup_btn_connect,

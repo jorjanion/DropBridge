@@ -7,10 +7,11 @@ pub mod routes_upload;
 
 use crate::auth::{AuthRateLimiter, PairingManager};
 use crate::config::{AppConfig, SharedConfig};
+use crate::mdns::{MdnsResponder, PeerList};
 use axum::{
     Json, Router,
     body::Body,
-    extract::DefaultBodyLimit,
+    extract::{DefaultBodyLimit, State},
     http::{HeaderValue, Request, header},
     middleware::{Next, from_fn, from_fn_with_state},
     response::Response,
@@ -45,6 +46,7 @@ pub struct AppState {
     pub pairing: Arc<PairingManager>,
     pub pair_rate_limiter: Arc<AuthRateLimiter>,
     pub shared_files: Arc<routes_share::ShareStore>,
+    pub peers: PeerList,
     pub event_tx: broadcast::Sender<ServerEvent>,
 }
 
@@ -57,16 +59,37 @@ impl AppState {
         config: AppConfig,
         pairing: PairingManager,
     ) -> (Self, broadcast::Receiver<ServerEvent>) {
+        Self::with_pairing_and_peers(config, pairing, MdnsResponder::empty_peers())
+    }
+
+    pub fn with_pairing_and_peers(
+        config: AppConfig,
+        pairing: PairingManager,
+        peers: PeerList,
+    ) -> (Self, broadcast::Receiver<ServerEvent>) {
         let (tx, rx) = broadcast::channel(100);
         let state = Self {
             config: Arc::new(RwLock::new(config)),
             pairing: Arc::new(pairing),
             pair_rate_limiter: Arc::new(AuthRateLimiter::new()),
             shared_files: Arc::new(routes_share::ShareStore::new()),
+            peers,
             event_tx: tx,
         };
         (state, rx)
     }
+}
+
+async fn list_peers_handler(State(state): State<AppState>) -> Json<Value> {
+    let peers = state
+        .peers
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    Json(json!({
+        "status": "success",
+        "peers": peers
+    }))
 }
 
 async fn auth_verify_handler() -> Json<Value> {
@@ -132,6 +155,7 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/shared/{id}/ticket",
             post(routes_share::create_download_ticket_handler),
         )
+        .route("/api/v1/peers", get(list_peers_handler))
         .route_layer(from_fn(
             |req: Request<Body>, next: Next| async move {
                 crate::updater::AutoUpdater::record_activity();
@@ -537,5 +561,54 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(auth_verify.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn test_peers_endpoint_requires_auth_and_lists_discovered_peers() {
+        use axum::body::to_bytes;
+        use axum::http::StatusCode;
+        use tower::ServiceExt;
+
+        let peers = MdnsResponder::empty_peers();
+        MdnsResponder::upsert_peer(
+            &peers,
+            crate::mdns::DiscoveredPeer {
+                fullname: "DropBridge-Portatil._dropbridge._tcp.local.".to_string(),
+                device_name: "Portatil".to_string(),
+                ip: "192.168.1.33".to_string(),
+                port: 53317,
+                version: "1.5.0".to_string(),
+            },
+        );
+
+        let (state, _rx) = AppState::with_pairing_and_peers(
+            test_config(),
+            PairingManager::new(),
+            peers,
+        );
+        let app = create_router(state);
+
+        let unauth = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/v1/peers").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let authed = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/peers")
+                    .header(header::AUTHORIZATION, "Bearer secret123")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(authed.status(), StatusCode::OK);
+        let body = to_bytes(authed.into_body(), usize::MAX).await.unwrap();
+        let json_val: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json_val["peers"][0]["device_name"], "Portatil");
+        assert_eq!(json_val["peers"][0]["ip"], "192.168.1.33");
     }
 }

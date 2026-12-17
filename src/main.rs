@@ -226,7 +226,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
 
     // Initialize server state & broadcast channel
-    let (state, mut event_rx) = AppState::new(config.clone());
+    let peers = _mdns
+        .as_ref()
+        .map(|m| m.peers())
+        .unwrap_or_else(MdnsResponder::empty_peers);
+    let (state, mut event_rx) =
+        AppState::with_pairing_and_peers(config.clone(), auth::PairingManager::new(), peers);
     if !cli_args.send_files.is_empty() {
         let added = state.shared_files.add_files(cli_args.send_files.clone());
         info!(

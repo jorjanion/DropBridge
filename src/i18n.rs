@@ -217,6 +217,8 @@ pub struct Translations {
     pub setup_web_download_empty: &'static str,
     pub setup_web_download_btn: &'static str,
     pub setup_web_refresh_btn: &'static str,
+    pub setup_web_peers_title: &'static str,
+    pub setup_web_peers_open: &'static str,
     pub notif_files_shared_fmt: &'static str,
 }
 
@@ -305,6 +307,8 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     setup_web_download_empty: "No files shared from this PC yet. Choose 'Send Files to Phone' in the tray menu or launch with --send.",
     setup_web_download_btn: "Download",
     setup_web_refresh_btn: "Refresh",
+    setup_web_peers_title: "Nearby Computers",
+    setup_web_peers_open: "Open",
     notif_files_shared_fmt: "{} file(s) ready to download on your phone.",
 };
 
@@ -393,6 +397,8 @@ pub const ES_TRANSLATIONS: Translations = Translations {
     setup_web_download_empty: "Aún no hay archivos compartidos desde este PC. Usa 'Enviar archivos al móvil' en la bandeja o inicia con --send.",
     setup_web_download_btn: "Descargar",
     setup_web_refresh_btn: "Actualizar",
+    setup_web_peers_title: "Equipos cercanos",
+    setup_web_peers_open: "Abrir",
     notif_files_shared_fmt: "{} archivo(s) listo(s) para descargar en tu móvil.",
 };
 
@@ -481,6 +487,8 @@ pub const ZH_TRANSLATIONS: Translations = Translations {
     setup_web_download_empty: "此电脑暂未分享文件。请在托盘菜单中选择“发送文件到手机”或使用 --send 参数启动。",
     setup_web_download_btn: "下载",
     setup_web_refresh_btn: "刷新",
+    setup_web_peers_title: "附近的电脑",
+    setup_web_peers_open: "打开",
     notif_files_shared_fmt: "{} 个文件已准备好在手机上下载。",
 };
 
@@ -569,6 +577,8 @@ pub const PT_TRANSLATIONS: Translations = Translations {
     setup_web_download_empty: "Nenhum arquivo compartilhado deste PC ainda. Escolha 'Enviar arquivos para o celular' na bandeja ou inicie com --send.",
     setup_web_download_btn: "Baixar",
     setup_web_refresh_btn: "Atualizar",
+    setup_web_peers_title: "Computadores próximos",
+    setup_web_peers_open: "Abrir",
     notif_files_shared_fmt: "{} arquivo(s) pronto(s) para baixar no seu celular.",
 };
 
@@ -657,6 +667,8 @@ pub const FR_TRANSLATIONS: Translations = Translations {
     setup_web_download_empty: "Aucun fichier partagé depuis ce PC. Choisissez 'Envoyer des fichiers au téléphone' dans la barre ou lancez avec --send.",
     setup_web_download_btn: "Télécharger",
     setup_web_refresh_btn: "Actualiser",
+    setup_web_peers_title: "Ordinateurs à proximité",
+    setup_web_peers_open: "Ouvrir",
     notif_files_shared_fmt: "{} fichier(s) prêt(s) à télécharger sur votre téléphone.",
 };
 
@@ -745,6 +757,8 @@ pub const DE_TRANSLATIONS: Translations = Translations {
     setup_web_download_empty: "Noch keine Dateien von diesem PC geteilt. Wähle 'Dateien ans Handy senden' im Tray-Menü oder starte mit --send.",
     setup_web_download_btn: "Herunterladen",
     setup_web_refresh_btn: "Aktualisieren",
+    setup_web_peers_title: "Computer in der Nähe",
+    setup_web_peers_open: "Öffnen",
     notif_files_shared_fmt: "{} Datei(en) zum Download auf dem Handy bereit.",
 };
 
@@ -833,6 +847,8 @@ pub const IT_TRANSLATIONS: Translations = Translations {
     setup_web_download_empty: "Nessun file condiviso da questo PC. Scegli 'Invia file al telefono' nel menu della barra o avvia con --send.",
     setup_web_download_btn: "Scarica",
     setup_web_refresh_btn: "Aggiorna",
+    setup_web_peers_title: "Computer nelle vicinanze",
+    setup_web_peers_open: "Apri",
     notif_files_shared_fmt: "{} file pronto/i per il download sul telefono.",
 };
 
@@ -921,6 +937,8 @@ pub const JA_TRANSLATIONS: Translations = Translations {
     setup_web_download_empty: "このPCから共有されたファイルはまだありません。トレイの「スマホへファイルを送信」を選ぶか、--send を指定して起動してください。",
     setup_web_download_btn: "ダウンロード",
     setup_web_refresh_btn: "更新",
+    setup_web_peers_title: "近くのPC",
+    setup_web_peers_open: "開く",
     notif_files_shared_fmt: "{} 件のファイルをスマホでダウンロードできます。",
 };
 
@@ -1033,6 +1051,8 @@ mod tests {
             assert!(!tr.setup_web_download_empty.is_empty());
             assert!(!tr.setup_web_download_btn.is_empty());
             assert!(!tr.setup_web_refresh_btn.is_empty());
+            assert!(!tr.setup_web_peers_title.is_empty());
+            assert!(!tr.setup_web_peers_open.is_empty());
             assert!(!tr.notif_files_shared_fmt.is_empty());
         }
     }
