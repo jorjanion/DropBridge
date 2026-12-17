@@ -390,6 +390,31 @@ impl AppConfig {
         endpoints
     }
 
+    fn resolve_auto_ips_from_endpoints(endpoints: &[NetworkEndpoint]) -> Vec<IpAddr> {
+        let mut ips = Vec::new();
+        for ep in endpoints {
+            if (ep.is_lan || ep.is_tailscale)
+                && let Ok(ip) = ep.ip.parse::<IpAddr>()
+                && !ip.is_loopback()
+                && !ip.is_unspecified()
+                && !ips.contains(&ip)
+            {
+                ips.push(ip);
+            }
+        }
+        if ips.is_empty()
+            && let Ok(ip) = local_ip_address::local_ip()
+            && !ip.is_loopback()
+            && !ip.is_unspecified()
+        {
+            ips.push(ip);
+        }
+        if ips.is_empty() {
+            ips.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        }
+        ips
+    }
+
     fn resolve_lan_ips_from_endpoints(endpoints: &[NetworkEndpoint]) -> Vec<IpAddr> {
         let mut ips = Vec::new();
         for ep in endpoints {
@@ -400,6 +425,18 @@ impl AppConfig {
                 && !ips.contains(&ip)
             {
                 ips.push(ip);
+            }
+        }
+        if ips.is_empty() {
+            for ep in endpoints {
+                if ep.is_tailscale
+                    && let Ok(ip) = ep.ip.parse::<IpAddr>()
+                    && !ip.is_loopback()
+                    && !ip.is_unspecified()
+                    && !ips.contains(&ip)
+                {
+                    ips.push(ip);
+                }
             }
         }
         if ips.is_empty()
@@ -573,7 +610,7 @@ impl AppConfig {
             }
         }
 
-        Self::resolve_lan_ips_from_endpoints(endpoints)
+        Self::resolve_auto_ips_from_endpoints(endpoints)
             .into_iter()
             .map(|ip| SocketAddr::new(ip, self.port))
             .collect()
@@ -801,7 +838,10 @@ mod tests {
         let auto_addrs = config.resolve_bind_addrs_with_endpoints(&endpoints);
         assert_eq!(
             auto_addrs,
-            vec![SocketAddr::from(([192, 168, 1, 50], 53317))]
+            vec![
+                SocketAddr::from(([192, 168, 1, 50], 53317)),
+                SocketAddr::from(([100, 80, 1, 5], 53317)),
+            ]
         );
         assert!(!auto_addrs.iter().any(|a| a.ip().is_unspecified()));
 

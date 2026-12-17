@@ -23,7 +23,7 @@ use std::sync::{Arc, RwLock};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 use tower_http::trace::TraceLayer;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 #[derive(Clone, Debug)]
 pub enum ServerEvent {
@@ -151,19 +151,19 @@ pub fn create_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Manages one or more HTTP server listeners and supports clean shutdown and rebinding.
+struct ActiveListener {
+    addr: SocketAddr,
+    shutdown_tx: watch::Sender<bool>,
+    handle: JoinHandle<()>,
+}
+
+/// Manages one or more HTTP server listeners and supports clean shutdown, rebinding, and live reconciliation.
 pub struct HttpServerManager {
-    shutdown_tx: Option<watch::Sender<bool>>,
-    handles: Vec<JoinHandle<()>>,
-    bound_addrs: Vec<SocketAddr>,
+    listeners: Vec<ActiveListener>,
 }
 
 impl HttpServerManager {
-    /// Binds one TCP listener per unique socket address and serves the router across all of them.
-    pub async fn start(
-        addrs: &[SocketAddr],
-        router: Router,
-    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+    fn normalize_addrs(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
         let mut normalized = Vec::new();
         for &addr in addrs {
             if addr.ip().is_unspecified() {
@@ -175,98 +175,170 @@ impl HttpServerManager {
                 normalized.push(addr);
             }
         }
+        normalized
+    }
 
+    async fn bind_single_listener(
+        addr: SocketAddr,
+        router: Router,
+    ) -> Result<ActiveListener, std::io::Error> {
+        let mut attempts = 0;
+        let listener = loop {
+            match tokio::net::TcpListener::bind(addr).await {
+                Ok(l) => break l,
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempts < 10 => {
+                    attempts += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                Err(e) => return Err(e),
+            }
+        };
+
+        let local_addr = listener.local_addr()?;
+        info!("HTTP Server listening on http://{}", local_addr);
+
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+        let handle = tokio::spawn(async move {
+            let serve_fut = axum::serve(listener, router).with_graceful_shutdown(async move {
+                while !*shutdown_rx.borrow_and_update() {
+                    if shutdown_rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            });
+            if let Err(e) = serve_fut.await {
+                error!("Server error on {}: {}", local_addr, e);
+            }
+        });
+
+        Ok(ActiveListener {
+            addr: local_addr,
+            shutdown_tx,
+            handle,
+        })
+    }
+
+    async fn stop_listener(listener: ActiveListener) {
+        let _ = listener.shutdown_tx.send(true);
+        let abort_handle = listener.handle.abort_handle();
+        if tokio::time::timeout(std::time::Duration::from_secs(2), listener.handle)
+            .await
+            .is_err()
+        {
+            abort_handle.abort();
+        }
+    }
+
+    /// Binds one TCP listener per unique socket address and serves the router across all of them.
+    pub async fn start(
+        addrs: &[SocketAddr],
+        router: Router,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let normalized = Self::normalize_addrs(addrs);
         let mut listeners = Vec::new();
         let mut last_err: Option<Box<dyn std::error::Error + Send + Sync>> = None;
-        let total = normalized.len();
 
         for addr in normalized {
-            let mut attempts = 0;
-            let bind_result = loop {
-                match tokio::net::TcpListener::bind(addr).await {
-                    Ok(l) => break Ok(l),
-                    Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempts < 10 => {
-                        attempts += 1;
-                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                    }
-                    Err(e) => break Err(e),
-                }
-            };
-
-            match bind_result {
-                Ok(listener) => {
-                    let local_addr = listener.local_addr()?;
-                    listeners.push((listener, local_addr));
-                }
+            match Self::bind_single_listener(addr, router.clone()).await {
+                Ok(active) => listeners.push(active),
                 Err(e) => {
-                    if total > 1 {
-                        error!("Failed to bind HTTP server on {}: {}", addr, e);
-                        last_err = Some(e.into());
-                    } else {
-                        return Err(e.into());
-                    }
+                    warn!("Failed to bind HTTP server on {}: {}", addr, e);
+                    last_err = Some(e.into());
                 }
             }
         }
 
         if listeners.is_empty() {
-            return Err(last_err.unwrap_or_else(|| "No listen addresses available".into()));
-        }
-
-        let (shutdown_tx, _) = watch::channel(false);
-        let mut handles = Vec::with_capacity(listeners.len());
-        let mut bound_addrs = Vec::with_capacity(listeners.len());
-
-        for (listener, local_addr) in listeners {
-            info!("HTTP Server listening on http://{}", local_addr);
-            bound_addrs.push(local_addr);
-
-            let router_clone = router.clone();
-            let mut shutdown_rx = shutdown_tx.subscribe();
-            let handle = tokio::spawn(async move {
-                let serve_fut = axum::serve(listener, router_clone).with_graceful_shutdown(
-                    async move {
-                        while !*shutdown_rx.borrow_and_update() {
-                            if shutdown_rx.changed().await.is_err() {
-                                break;
-                            }
-                        }
-                    },
-                );
-                if let Err(e) = serve_fut.await {
-                    error!("Server error on {}: {}", local_addr, e);
+            let port = addrs.first().map(|a| a.port()).unwrap_or(crate::config::DEFAULT_PORT);
+            for fallback_ip in AppConfig::resolve_lan_ips() {
+                let fallback_addr = SocketAddr::new(fallback_ip, port);
+                if let Ok(active) = Self::bind_single_listener(fallback_addr, router.clone()).await {
+                    listeners.push(active);
+                    break;
                 }
-            });
-            handles.push(handle);
+            }
         }
 
-        Ok(Self {
-            shutdown_tx: Some(shutdown_tx),
-            handles,
-            bound_addrs,
-        })
+        if listeners.is_empty() {
+            let port = addrs.first().map(|a| a.port()).unwrap_or(crate::config::DEFAULT_PORT);
+            let localhost = SocketAddr::from(([127, 0, 0, 1], port));
+            match Self::bind_single_listener(localhost, router).await {
+                Ok(active) => listeners.push(active),
+                Err(e) => {
+                    return Err(last_err.unwrap_or_else(|| e.into()));
+                }
+            }
+        }
+
+        Ok(Self { listeners })
     }
 
-    pub fn bound_addrs(&self) -> &[SocketAddr] {
-        &self.bound_addrs
+    pub fn bound_addrs(&self) -> Vec<SocketAddr> {
+        self.listeners.iter().map(|l| l.addr).collect()
+    }
+
+    /// Reconciles active listeners against `desired_addrs` without dropping unchanged sockets.
+    /// Returns `true` if the set of bound addresses changed.
+    pub async fn reconcile(&mut self, desired_addrs: &[SocketAddr], router: Router) -> bool {
+        let desired = Self::normalize_addrs(desired_addrs);
+        let current = self.bound_addrs();
+
+        if current.len() == desired.len() && desired.iter().all(|a| current.contains(a)) {
+            return false;
+        }
+
+        let mut changed = false;
+
+        // 1. Bind any newly added addresses first
+        for &addr in &desired {
+            if !self.listeners.iter().any(|l| l.addr == addr) {
+                match Self::bind_single_listener(addr, router.clone()).await {
+                    Ok(active) => {
+                        self.listeners.push(active);
+                        changed = true;
+                    }
+                    Err(e) => {
+                        warn!("Skipping unavailable bind address {}: {}", addr, e);
+                    }
+                }
+            }
+        }
+
+        // 2. Remove listeners no longer in `desired`, keeping at least one active listener
+        let mut to_stop = Vec::new();
+        let mut kept = Vec::with_capacity(self.listeners.len());
+        let existing = std::mem::take(&mut self.listeners);
+        for listener in existing {
+            if desired.contains(&listener.addr) {
+                kept.push(listener);
+            } else {
+                to_stop.push(listener);
+            }
+        }
+
+        if kept.is_empty() && !to_stop.is_empty() {
+            // Do not leave the server with zero listeners
+            self.listeners = to_stop;
+        } else {
+            self.listeners = kept;
+            if !to_stop.is_empty() {
+                changed = true;
+                for listener in to_stop {
+                    info!("Stopping listener on http://{}", listener.addr);
+                    Self::stop_listener(listener).await;
+                }
+            }
+        }
+
+        changed
     }
 
     /// Gracefully stops all active HTTP listeners.
     pub async fn shutdown(&mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(true);
+        let listeners = std::mem::take(&mut self.listeners);
+        for listener in listeners {
+            Self::stop_listener(listener).await;
         }
-        let handles = std::mem::take(&mut self.handles);
-        for handle in handles {
-            let abort_handle = handle.abort_handle();
-            if tokio::time::timeout(std::time::Duration::from_secs(2), handle)
-                .await
-                .is_err()
-            {
-                abort_handle.abort();
-            }
-        }
-        self.bound_addrs.clear();
     }
 
     /// Stops current listeners and binds a new set of socket addresses.
@@ -375,6 +447,40 @@ mod tests {
         assert!(mgr.bound_addrs().is_empty());
         assert!(tokio::net::TcpStream::connect(addr1).await.is_err());
         assert!(tokio::net::TcpStream::connect(addr2).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_http_server_manager_reconcile_adds_and_removes_without_dropping_unchanged() {
+        let (state, _rx) = AppState::new(test_config());
+        let router = create_router(state);
+
+        let mut mgr = HttpServerManager::start(&[SocketAddr::from(([127, 0, 0, 1], 0))], router.clone())
+            .await
+            .unwrap();
+        let addr1 = mgr.bound_addrs()[0];
+
+        // No-op reconcile returns false
+        assert!(!mgr.reconcile(&[addr1], router.clone()).await);
+
+        // Bind a second ephemeral address to find a free port on 127.0.0.2, then release it
+        let temp_listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 2], 0)))
+            .await
+            .unwrap();
+        let addr2 = temp_listener.local_addr().unwrap();
+        drop(temp_listener);
+
+        assert!(mgr.reconcile(&[addr1, addr2], router.clone()).await);
+        assert_eq!(mgr.bound_addrs().len(), 2);
+        assert!(send_ping(addr1).await.starts_with("HTTP/1.1 200 OK"));
+        assert!(send_ping(addr2).await.starts_with("HTTP/1.1 200 OK"));
+
+        // Remove addr1 while keeping addr2
+        assert!(mgr.reconcile(&[addr2], router).await);
+        assert_eq!(mgr.bound_addrs(), vec![addr2]);
+        assert!(tokio::net::TcpStream::connect(addr1).await.is_err());
+        assert!(send_ping(addr2).await.starts_with("HTTP/1.1 200 OK"));
+
+        mgr.shutdown().await;
     }
 
     #[tokio::test]

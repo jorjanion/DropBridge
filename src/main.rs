@@ -348,8 +348,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     info!("DropBridge is active in system tray. Zero-config ready!");
 
-    // Main event loop handling system tray commands
-    while let Some(cmd) = cmd_rx.recv().await {
+    // Periodically reconcile bound network interfaces (handles Tailscale / Wi-Fi connecting or disconnecting)
+    let mut net_sync_interval = tokio::time::interval(std::time::Duration::from_secs(15));
+    net_sync_interval.tick().await;
+
+    // Main event loop handling system tray commands and live network changes
+    loop {
+        let cmd = tokio::select! {
+            maybe_cmd = cmd_rx.recv() => match maybe_cmd {
+                Some(c) => c,
+                None => break,
+            },
+            _ = net_sync_interval.tick() => {
+                let desired = read_config(&config_arc).resolve_bind_addrs();
+                if server_mgr.reconcile(&desired, router.clone()).await {
+                    win_ui::refresh_pairing_state();
+                }
+                continue;
+            }
+        };
         if !matches!(cmd, TrayCommand::Exit) {
             AutoUpdater::record_activity();
         }

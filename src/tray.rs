@@ -121,7 +121,7 @@ fn run_tray_loop(
     // Network Interface submenu (multi-select checkboxes)
     let network_submenu = Submenu::new("🌐 Network Interface", true);
     let is_auto = active_bind_ips.is_empty();
-    let auto_item = CheckMenuItem::new("Auto (LAN)", true, is_auto, None);
+    let auto_item = CheckMenuItem::new("Auto (LAN + Tailscale)", true, is_auto, None);
     network_submenu.append(&auto_item)?;
 
     let mut endpoint_items: Vec<(Option<String>, CheckMenuItem)> = Vec::new();
@@ -149,6 +149,10 @@ fn run_tray_loop(
         lang_submenu.append(item)?;
     }
 
+    let update_item = MenuItem::new(strings.tray_check_updates, true, None);
+    let sep_settings = PredefinedMenuItem::separator();
+    let sep3 = PredefinedMenuItem::separator();
+
     settings_submenu.append_items(&[
         &autostart_item,
         &notif_item,
@@ -158,10 +162,12 @@ fn run_tray_loop(
         &auto_update_item,
         &network_submenu,
         &lang_submenu,
+        &sep_settings,
+        &token_item,
+        &regen_item,
+        &clear_shared_item,
+        &update_item,
     ])?;
-
-    let update_item = MenuItem::new(strings.tray_check_updates, true, None);
-    let sep3 = PredefinedMenuItem::separator();
 
     let exit_item = MenuItem::new(strings.tray_exit, true, None);
 
@@ -189,13 +195,9 @@ fn run_tray_loop(
         &open_item,
         &dl_item,
         &send_files_item,
-        &clear_shared_item,
-        &token_item,
-        &regen_item,
         &web_item,
         &sep2,
         &settings_submenu,
-        &update_item,
         &sep3,
         &exit_item,
     ])?;
@@ -425,7 +427,7 @@ fn run_tray_loop(
                             .collect()
                     };
                     let display = if is_auto {
-                        "Auto (LAN)".to_string()
+                        "Auto (LAN + Tailscale)".to_string()
                     } else {
                         active_ips.join(", ")
                     };
