@@ -36,7 +36,7 @@ pub async fn auth_middleware(
     };
 
     let is_valid = {
-        let conf = state.config.read().await;
+        let conf = crate::config::read_config(&state.config);
         conf.is_valid_api_token(token)
     };
 
@@ -185,7 +185,7 @@ mod tests {
 
         // Revoking all tokens invalidates both master and device tokens immediately
         let new_master = {
-            let mut conf = state.config.write().await;
+            let mut conf = crate::config::write_config(&state.config);
             conf.revoke_all_tokens()
         };
 

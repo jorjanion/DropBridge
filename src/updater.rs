@@ -1,13 +1,11 @@
-use crate::config::AppConfig;
+use crate::config::{SharedConfig, read_config};
 use crate::i18n::Language;
 use crate::notification::NotificationManager;
 use semver::Version;
 use serde::Deserialize;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
 const REPO_OWNER: &str = "jorjanion";
@@ -316,10 +314,18 @@ impl AutoUpdater {
             .await
             .map_err(|e| format!("Failed to download update payload: {}", e))?;
 
+        if !resp.status().is_success() {
+            return Err(format!("Update download returned HTTP {}", resp.status()));
+        }
+
         let bytes = resp
             .bytes()
             .await
             .map_err(|e| format!("Failed to read update stream: {}", e))?;
+
+        if bytes.is_empty() {
+            return Err("Downloaded update payload was empty".to_string());
+        }
 
         let ext = current_exe
             .extension()
@@ -386,6 +392,7 @@ impl AutoUpdater {
         }
 
         info!("App has been idle for {}s. Restarting into updated binary...", IDLE_RESTART_SECS);
+        crate::release_single_instance_lock();
         if let Err(e) = Self::spawn_updated_process() {
             error!("Failed to launch updated binary for restart: {}", e);
             return;
@@ -406,15 +413,16 @@ impl AutoUpdater {
     }
 
     /// Spawns periodic silent background update check loop
-    pub fn spawn_background_checker(config: Arc<RwLock<AppConfig>>) {
+    pub fn spawn_background_checker(config: SharedConfig) {
         tokio::spawn(async move {
             // Initial silent check 5 seconds after startup
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             {
-                let conf = config.read().await;
-                if conf.auto_update {
-                    let lang = conf.language;
-                    drop(conf);
+                let (auto_update, lang) = {
+                    let conf = read_config(&config);
+                    (conf.auto_update, conf.language)
+                };
+                if auto_update {
                     info!("Running initial silent update check...");
                     Self::check_and_update(false, lang).await;
                 }
@@ -424,10 +432,11 @@ impl AutoUpdater {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
             loop {
                 interval.tick().await;
-                let conf = config.read().await;
-                if conf.auto_update {
-                    let lang = conf.language;
-                    drop(conf);
+                let (auto_update, lang) = {
+                    let conf = read_config(&config);
+                    (conf.auto_update, conf.language)
+                };
+                if auto_update {
                     info!("Running periodic silent background update check...");
                     Self::check_and_update(false, lang).await;
                 }

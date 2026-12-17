@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 pub async fn ping_handler(State(state): State<AppState>) -> Json<Value> {
     let device_name = {
-        let conf = state.config.read().await;
+        let conf = crate::config::read_config(&state.config);
         conf.device_name.clone()
     };
 

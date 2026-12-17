@@ -21,7 +21,7 @@ pub async fn upload_handler(
     mut multipart: Multipart,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let download_dir = {
-        let conf = state.config.read().await;
+        let conf = crate::config::read_config(&state.config);
         conf.download_dir.clone()
     };
 

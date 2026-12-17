@@ -5,6 +5,17 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+pub type SharedConfig = Arc<RwLock<AppConfig>>;
+
+pub fn read_config(lock: &SharedConfig) -> RwLockReadGuard<'_, AppConfig> {
+    lock.read().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn write_config(lock: &SharedConfig) -> RwLockWriteGuard<'_, AppConfig> {
+    lock.write().unwrap_or_else(|e| e.into_inner())
+}
 
 const QUALIFIER: &str = "com";
 const ORGANIZATION: &str = "jorjanion";

@@ -16,19 +16,152 @@ pub mod updater;
 
 use autostart::AutostartManager;
 use clipboard::ClipboardManager;
-use config::AppConfig;
+use config::{AppConfig, read_config, write_config};
 use mdns::MdnsResponder;
 use notification::NotificationManager;
 use qr::QrManager;
 use server::{AppState, HttpServerManager, ServerEvent, create_router};
+use std::io::{self, Write};
 use std::path::PathBuf;
-use tokio::sync::mpsc;
-use tracing::{error, info};
+use std::sync::{Mutex, OnceLock};
+use tokio::sync::{broadcast, mpsc};
+use tracing::{error, info, warn};
 use tray::{TrayCommand, TrayManager};
 use ui::win_ui;
 use updater::AutoUpdater;
 
-#[tokio::main]
+static LOG_FILE: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
+
+#[derive(Clone, Copy)]
+struct FileLogWriter;
+
+impl io::Write for FileLogWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(mutex) = LOG_FILE.get()
+            && let Ok(mut f) = mutex.lock()
+        {
+            let _ = f.write_all(buf);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(mutex) = LOG_FILE.get()
+            && let Ok(mut f) = mutex.lock()
+        {
+            let _ = f.flush();
+        }
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for FileLogWriter {
+    type Writer = FileLogWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        FileLogWriter
+    }
+}
+
+fn init_file_logging_and_panic_hook() {
+    if let Some(cfg_path) = AppConfig::config_file_path()
+        && let Some(dir) = cfg_path.parent()
+    {
+        let _ = std::fs::create_dir_all(dir);
+        let log_path = dir.join("dropbridge.log");
+        if let Ok(meta) = std::fs::metadata(&log_path)
+            && meta.len() > 256 * 1024
+        {
+            let _ = std::fs::write(&log_path, b"");
+        }
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+        {
+            let _ = LOG_FILE.set(Mutex::new(file));
+        }
+    }
+
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".to_string()
+        };
+        let msg = format!("PANIC at {}: {}\n", location, payload);
+        if let Some(mutex) = LOG_FILE.get()
+            && let Ok(mut f) = mutex.lock()
+        {
+            let _ = f.write_all(msg.as_bytes());
+            let _ = f.flush();
+        }
+        error!("{}", msg.trim_end());
+        default_hook(info);
+    }));
+}
+
+#[cfg(windows)]
+static SINGLE_INSTANCE_MUTEX: Mutex<Option<isize>> = Mutex::new(None);
+
+#[cfg(windows)]
+fn acquire_single_instance_lock(wait_briefly: bool) -> bool {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+
+    let name: Vec<u16> = OsStr::new("Local\\DropBridge_SingleInstance_Mutex")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let attempts = if wait_briefly { 20 } else { 1 };
+    for i in 0..attempts {
+        unsafe {
+            let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+            if handle.is_null() {
+                return true;
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                CloseHandle(handle);
+                if i + 1 < attempts {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                }
+                return false;
+            }
+            if let Ok(mut guard) = SINGLE_INSTANCE_MUTEX.lock() {
+                *guard = Some(handle as isize);
+            }
+            return true;
+        }
+    }
+    false
+}
+
+pub fn release_single_instance_lock() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+        if let Ok(mut guard) = SINGLE_INSTANCE_MUTEX.lock()
+            && let Some(raw) = guard.take()
+        {
+            unsafe {
+                CloseHandle(raw as HANDLE);
+            }
+        }
+    }
+}
+
+#[tokio::main(worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let cli_args = match cli::parse_args(std::env::args()) {
         Ok(cli::CliAction::Run(args)) => args,
@@ -46,13 +179,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     };
 
-    // Initialize tracing subscriber for logging
+    // Initialize file-backed tracing subscriber and panic hook
+    init_file_logging_and_panic_hook();
     tracing_subscriber::fmt()
+        .with_writer(FileLogWriter)
+        .with_ansi(false)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "drop_bridge=info,tower_http=info".into()),
         )
         .init();
+
+    #[cfg(windows)]
+    if !acquire_single_instance_lock(cli_args.start_in_tray) {
+        info!("Another DropBridge instance is already running.");
+        if !cli_args.start_in_tray {
+            win_ui::focus_existing_instance();
+        }
+        return Ok(());
+    }
 
     info!("Starting DropBridge v{}...", env!("CARGO_PKG_VERSION"));
 
@@ -98,47 +243,69 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Spawn ServerEvent consumer (Notifications & Automation)
     let config_events = state.config.clone();
     tokio::spawn(async move {
-        while let Ok(event) = event_rx.recv().await {
+        loop {
+            let event = match event_rx.recv().await {
+                Ok(ev) => ev,
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    warn!("ServerEvent consumer lagged by {} events", n);
+                    continue;
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            };
             AutoUpdater::record_activity();
-            let conf = config_events.read().await;
+            let (
+                play_sound,
+                notifications_enabled,
+                open_folder_on_receive,
+                language,
+                download_dir,
+            ) = {
+                let conf = read_config(&config_events);
+                (
+                    conf.play_sound,
+                    conf.notifications_enabled,
+                    conf.open_folder_on_receive,
+                    conf.language,
+                    conf.download_dir.clone(),
+                )
+            };
             match event {
                 ServerEvent::FileReceived {
                     filename,
                     path,
                     size_bytes,
                 } => {
-                    if conf.play_sound {
+                    if play_sound {
                         NotificationManager::play_chime();
                     }
-                    if conf.notifications_enabled {
+                    if notifications_enabled {
                         NotificationManager::notify_file_received(
                             &filename,
                             &path,
                             size_bytes,
-                            conf.language,
+                            language,
                         );
                     }
-                    if conf.open_folder_on_receive {
-                        NotificationManager::open_directory(&conf.download_dir);
+                    if open_folder_on_receive {
+                        NotificationManager::open_directory(&download_dir);
                     }
                 }
                 ServerEvent::ClipboardReceived {
                     content_type,
                     summary,
                 } => {
-                    if conf.play_sound {
+                    if play_sound {
                         NotificationManager::play_chime();
                     }
-                    if conf.notifications_enabled {
+                    if notifications_enabled {
                         NotificationManager::notify_clipboard(
                             &content_type,
                             &summary,
-                            conf.language,
+                            language,
                         );
                     }
                 }
                 ServerEvent::PairingTokenConsumed => {
-                    drop(conf);
                     win_ui::refresh_pairing_state();
                 }
             }
@@ -163,7 +330,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
 
     // Set up System Tray & command channel
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<TrayCommand>(32);
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<TrayCommand>();
     let _tray_thread = TrayManager::spawn_tray(config_arc.clone(), cmd_tx);
 
     // Periodically refresh pairing state when the active pairing token expires
@@ -189,7 +356,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         match cmd {
             TrayCommand::PairDevice => {
                 let (primary_host, port) = {
-                    let conf = config_arc.read().await;
+                    let conf = read_config(&config_arc);
                     (conf.resolve_primary_host(), conf.port)
                 };
                 let pair_token = state.pairing.current_token();
@@ -205,7 +372,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 let state_clone = state.clone();
                 let config_clone = config_arc.clone();
                 tokio::spawn(async move {
-                    let lang = config_clone.read().await.language;
+                    let lang = read_config(&config_clone).language;
                     let strings = crate::i18n::t(lang);
                     let title = strings.tray_send_files.to_string();
                     let picked = tokio::task::spawn_blocking(move || pick_files_native(&title))
@@ -229,21 +396,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 info!("Cleared shared files list");
             }
             TrayCommand::OpenDownloads => {
-                let conf = config_arc.read().await;
-                NotificationManager::open_directory(&conf.download_dir);
+                let dir = read_config(&config_arc).download_dir.clone();
+                NotificationManager::open_directory(&dir);
             }
             TrayCommand::CopyToken => {
-                let conf = config_arc.read().await;
-                if let Err(e) = ClipboardManager::set_text(&conf.token) {
+                let (token, lang) = {
+                    let conf = read_config(&config_arc);
+                    (conf.token.clone(), conf.language)
+                };
+                if let Err(e) = ClipboardManager::set_text(&token) {
                     error!("Failed to copy token: {}", e);
                 } else {
-                    let strings = crate::i18n::t(conf.language);
+                    let strings = crate::i18n::t(lang);
                     NotificationManager::notify_message(strings.ui_title, strings.token_copied);
                 }
             }
             TrayCommand::RegenerateToken => {
                 let lang = {
-                    let mut conf = config_arc.write().await;
+                    let mut conf = write_config(&config_arc);
                     conf.revoke_all_tokens();
                     let _ = conf.save();
                     conf.language
@@ -258,16 +428,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 if let Err(e) = AutostartManager::set_enabled(!is_enabled) {
                     error!("Failed to toggle autostart: {}", e);
                 } else {
-                    let mut conf = config_arc.write().await;
+                    let mut conf = write_config(&config_arc);
                     conf.autostart = !is_enabled;
                     let _ = conf.save();
                 }
             }
             TrayCommand::ReloadNetwork => {
-                let addrs = {
-                    let conf = config_arc.read().await;
-                    conf.resolve_bind_addrs()
-                };
+                let addrs = read_config(&config_arc).resolve_bind_addrs();
                 if let Err(e) = server_mgr.rebind(&addrs, router.clone()).await {
                     error!("Failed to reload network listeners: {}", e);
                 }
@@ -275,9 +442,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             TrayCommand::CheckUpdate => {
                 let config_for_update = config_arc.clone();
                 tokio::spawn(async move {
-                    let conf = config_for_update.read().await;
-                    let lang = conf.language;
-                    drop(conf);
+                    let lang = read_config(&config_for_update).language;
                     AutoUpdater::check_and_update(true, lang).await;
                 });
             }
@@ -285,6 +450,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 info!("Shutdown requested from tray. Exiting cleanly...");
                 server_mgr.shutdown().await;
                 win_ui::close_window();
+                release_single_instance_lock();
                 break;
             }
         }

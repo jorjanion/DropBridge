@@ -2,14 +2,13 @@
 pub mod win_ui {
     use crate::auth::PairingManager;
     use crate::clipboard::ClipboardManager;
-    use crate::config::AppConfig;
+    use crate::config::{SharedConfig, read_config, write_config};
     use crate::notification::NotificationManager;
     use crate::qr::QrManager;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::sync::atomic::{AtomicPtr, Ordering};
     use std::sync::{Arc, OnceLock};
-    use tokio::sync::RwLock;
     use tracing::error;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
@@ -21,14 +20,21 @@ pub mod win_ui {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BS_PUSHBUTTON, CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
-        DispatchMessageW, GetClientRect, GetDlgItem, GetMessageW, GetSystemMetrics, HMENU,
-        ICON_BIG, ICON_SMALL, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
-        MSG, PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
-        SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SendMessageW, SetForegroundWindow,
-        SetWindowTextW, ShowWindow, TranslateMessage, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_DESTROY,
-        WM_PAINT, WM_SETFONT, WM_SETICON, WNDCLASSEXW, WS_CHILD, WS_MINIMIZEBOX, WS_OVERLAPPED,
-        WS_SYSMENU, WS_VISIBLE,
+        DispatchMessageW, FindWindowW, GetClientRect, GetDlgItem, GetMessageW, GetSystemMetrics,
+        HMENU, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW,
+        LoadImageW, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON,
+        SM_CYICON, SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SendMessageW,
+        SetForegroundWindow, SetWindowTextW, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE,
+        WM_COMMAND, WM_CREATE, WM_DESTROY, WM_PAINT, WM_SETFONT, WM_SETICON, WNDCLASSEXW,
+        WS_CHILD, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_VISIBLE,
     };
+
+    pub const UI_WINDOW_CLASS: &str = "DropBridgeUIWindow";
+    pub(crate) const WM_APP_SHOW_WINDOW: u32 = WM_APP + 1;
+    const WM_APP_HIDE_WINDOW: u32 = WM_APP + 2;
+    const WM_APP_CLOSE_WINDOW: u32 = WM_APP + 3;
+    const WM_APP_UPDATE_LANG: u32 = WM_APP + 4;
+    const WM_APP_REFRESH_PAINT: u32 = WM_APP + 5;
 
     static WINDOW_HWND: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -39,7 +45,7 @@ pub mod win_ui {
     const BTN_REGENERATE_TOKEN: usize = 105;
 
     struct UiState {
-        config: Arc<RwLock<AppConfig>>,
+        config: SharedConfig,
         pairing: Arc<PairingManager>,
         qr_rgba: std::sync::RwLock<Vec<u8>>,
         qr_size: std::sync::RwLock<u32>,
@@ -50,7 +56,7 @@ pub mod win_ui {
     static GLOBAL_STATE: OnceLock<UiState> = OnceLock::new();
 
     pub fn start_ui_thread(
-        config: Arc<RwLock<AppConfig>>,
+        config: SharedConfig,
         pairing: Arc<PairingManager>,
         start_minimized: bool,
     ) {
@@ -61,32 +67,49 @@ pub mod win_ui {
         });
     }
 
+    pub fn focus_existing_instance() {
+        let class_name: Vec<u16> = OsStr::new(UI_WINDOW_CLASS)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            let hwnd = FindWindowW(class_name.as_ptr(), std::ptr::null());
+            if !hwnd.is_null() {
+                PostMessageW(hwnd, WM_APP_SHOW_WINDOW, 0, 0);
+            }
+        }
+    }
+
     pub fn refresh_pairing_state() {
         if let Some(state) = GLOBAL_STATE.get() {
-            let conf = state.config.blocking_read();
-            let primary_host = conf.resolve_primary_host();
-            let port = conf.port;
-            drop(conf);
+            let (primary_host, port) = {
+                let conf = read_config(&state.config);
+                (conf.resolve_primary_host(), conf.port)
+            };
             let pair_token = state.pairing.current_token();
             let pairing_url = QrManager::pairing_url(&primary_host, port, &pair_token);
 
-            let current_url = state.pairing_url.read().unwrap().clone();
-            if current_url != pairing_url {
-                if let Ok(qr_code) = qrcode::QrCode::new(pairing_url.as_bytes()) {
-                    let qr_image = qr_code
-                        .render::<image::Rgba<u8>>()
-                        .max_dimensions(240, 240)
-                        .build();
-                    *state.qr_size.write().unwrap() = qr_image.width();
-                    *state.qr_rgba.write().unwrap() = qr_image.into_raw();
-                    *state.pairing_url.write().unwrap() = pairing_url;
-                    *state.local_ip_str.write().unwrap() = primary_host;
+            let current_url = state
+                .pairing_url
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if current_url != pairing_url
+                && let Ok(qr_code) = qrcode::QrCode::new(pairing_url.as_bytes())
+            {
+                let qr_image = qr_code
+                    .render::<image::Rgba<u8>>()
+                    .max_dimensions(240, 240)
+                    .build();
+                *state.qr_size.write().unwrap_or_else(|e| e.into_inner()) = qr_image.width();
+                *state.qr_rgba.write().unwrap_or_else(|e| e.into_inner()) = qr_image.into_raw();
+                *state.pairing_url.write().unwrap_or_else(|e| e.into_inner()) = pairing_url;
+                *state.local_ip_str.write().unwrap_or_else(|e| e.into_inner()) = primary_host;
 
-                    let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
-                    if !hwnd.is_null() {
-                        unsafe {
-                            InvalidateRect(hwnd, std::ptr::null(), 1);
-                        }
+                let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
+                if !hwnd.is_null() {
+                    unsafe {
+                        PostMessageW(hwnd, WM_APP_REFRESH_PAINT, 0, 0);
                     }
                 }
             }
@@ -94,14 +117,11 @@ pub mod win_ui {
     }
 
     pub fn show_window() {
+        refresh_pairing_state();
         let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
         if !hwnd.is_null() {
-            refresh_pairing_state();
-            update_language();
             unsafe {
-                ShowWindow(hwnd, SW_SHOW);
-                ShowWindow(hwnd, SW_RESTORE);
-                SetForegroundWindow(hwnd);
+                PostMessageW(hwnd, WM_APP_SHOW_WINDOW, 0, 0);
             }
         }
     }
@@ -109,30 +129,8 @@ pub mod win_ui {
     pub fn update_language() {
         let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
         if !hwnd.is_null() {
-            if let Some(state) = GLOBAL_STATE.get() {
-                let lang = state.config.blocking_read().language;
-                let strings = crate::i18n::t(lang);
-
-                unsafe {
-                    let set_btn = |id: usize, text: &str| {
-                        let h_btn = GetDlgItem(hwnd, id as i32);
-                        if !h_btn.is_null() {
-                            let wide: Vec<u16> = OsStr::new(text)
-                                .encode_wide()
-                                .chain(std::iter::once(0))
-                                .collect();
-                            SetWindowTextW(h_btn, wide.as_ptr());
-                        }
-                    };
-
-                    set_btn(BTN_OPEN_DOWNLOADS, strings.ui_btn_downloads);
-                    set_btn(BTN_COPY_TOKEN, strings.ui_btn_token);
-                    set_btn(BTN_OPEN_BROWSER, strings.ui_btn_browser);
-                    set_btn(BTN_MINIMIZE, strings.ui_btn_minimize);
-                    set_btn(BTN_REGENERATE_TOKEN, strings.ui_btn_regenerate_token);
-
-                    InvalidateRect(hwnd, std::ptr::null(), 1);
-                }
+            unsafe {
+                PostMessageW(hwnd, WM_APP_UPDATE_LANG, 0, 0);
             }
         }
     }
@@ -141,7 +139,7 @@ pub mod win_ui {
         let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
         if !hwnd.is_null() {
             unsafe {
-                ShowWindow(hwnd, SW_HIDE);
+                PostMessageW(hwnd, WM_APP_HIDE_WINDOW, 0, 0);
             }
         }
     }
@@ -150,20 +148,50 @@ pub mod win_ui {
         let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
         if !hwnd.is_null() {
             unsafe {
-                DestroyWindow(hwnd);
+                PostMessageW(hwnd, WM_APP_CLOSE_WINDOW, 0, 0);
+            }
+        }
+    }
+
+    unsafe fn apply_language_to_controls(hwnd: HWND) {
+        if let Some(state) = GLOBAL_STATE.get() {
+            let lang = read_config(&state.config).language;
+            let strings = crate::i18n::t(lang);
+
+            let set_btn = |id: usize, text: &str| {
+                let h_btn = unsafe { GetDlgItem(hwnd, id as i32) };
+                if !h_btn.is_null() {
+                    let wide: Vec<u16> = OsStr::new(text)
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    unsafe {
+                        SetWindowTextW(h_btn, wide.as_ptr());
+                    }
+                }
+            };
+
+            set_btn(BTN_OPEN_DOWNLOADS, strings.ui_btn_downloads);
+            set_btn(BTN_COPY_TOKEN, strings.ui_btn_token);
+            set_btn(BTN_OPEN_BROWSER, strings.ui_btn_browser);
+            set_btn(BTN_MINIMIZE, strings.ui_btn_minimize);
+            set_btn(BTN_REGENERATE_TOKEN, strings.ui_btn_regenerate_token);
+
+            unsafe {
+                InvalidateRect(hwnd, std::ptr::null(), 1);
             }
         }
     }
 
     fn run_ui_window(
-        config: Arc<RwLock<AppConfig>>,
+        config: SharedConfig,
         pairing: Arc<PairingManager>,
         start_minimized: bool,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let conf = config.blocking_read();
-        let local_ip_str = conf.resolve_primary_host();
-        let port = conf.port;
-        drop(conf);
+        let (local_ip_str, port) = {
+            let conf = read_config(&config);
+            (conf.resolve_primary_host(), conf.port)
+        };
         let pair_token = pairing.current_token();
         let pairing_url = QrManager::pairing_url(&local_ip_str, port, &pair_token);
 
@@ -186,7 +214,7 @@ pub mod win_ui {
             local_ip_str: std::sync::RwLock::new(local_ip_str),
         });
 
-        let class_name: Vec<u16> = OsStr::new("DropBridgeUIWindow")
+        let class_name: Vec<u16> = OsStr::new(UI_WINDOW_CLASS)
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
@@ -379,7 +407,7 @@ pub mod win_ui {
 
                     let lang = GLOBAL_STATE
                         .get()
-                        .map(|s| s.config.blocking_read().language)
+                        .map(|s| read_config(&s.config).language)
                         .unwrap_or_default();
                     let strings = crate::i18n::t(lang);
 
@@ -496,13 +524,16 @@ pub mod win_ui {
                     if let Some(state) = GLOBAL_STATE.get() {
                         match id {
                             BTN_OPEN_DOWNLOADS => {
-                                let conf = state.config.blocking_read();
-                                NotificationManager::open_directory(&conf.download_dir);
+                                let dir = read_config(&state.config).download_dir.clone();
+                                NotificationManager::open_directory(&dir);
                             }
                             BTN_COPY_TOKEN => {
-                                let conf = state.config.blocking_read();
-                                let _ = ClipboardManager::set_text(&conf.token);
-                                let strings = crate::i18n::t(conf.language);
+                                let (tok, lang) = {
+                                    let conf = read_config(&state.config);
+                                    (conf.token.clone(), conf.language)
+                                };
+                                let _ = ClipboardManager::set_text(&tok);
+                                let strings = crate::i18n::t(lang);
                                 NotificationManager::notify_message(
                                     strings.ui_title,
                                     strings.token_copied,
@@ -510,7 +541,11 @@ pub mod win_ui {
                             }
                             BTN_OPEN_BROWSER => {
                                 refresh_pairing_state();
-                                let url = state.pairing_url.read().unwrap().clone();
+                                let url = state
+                                    .pairing_url
+                                    .read()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clone();
                                 NotificationManager::open_directory(&std::path::PathBuf::from(
                                     &url,
                                 ));
@@ -520,7 +555,7 @@ pub mod win_ui {
                             }
                             BTN_REGENERATE_TOKEN => {
                                 let lang = {
-                                    let mut conf = state.config.blocking_write();
+                                    let mut conf = write_config(&state.config);
                                     conf.revoke_all_tokens();
                                     let _ = conf.save();
                                     conf.language
@@ -578,7 +613,7 @@ pub mod win_ui {
 
                     let lang = GLOBAL_STATE
                         .get()
-                        .map(|s| s.config.blocking_read().language)
+                        .map(|s| read_config(&s.config).language)
                         .unwrap_or_default();
                     let strings = crate::i18n::t(lang);
 
@@ -619,9 +654,18 @@ pub mod win_ui {
                     TextOutW(hdc, 40, 60, status_text.as_ptr(), status_text.len() as i32);
 
                     if let Some(state) = GLOBAL_STATE.get() {
-                        let local_ip = state.local_ip_str.read().unwrap().clone();
-                        let qr_rgba = state.qr_rgba.read().unwrap().clone();
-                        let qr_size = *state.qr_size.read().unwrap();
+                        let local_ip = state
+                            .local_ip_str
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone();
+                        let qr_rgba = state
+                            .qr_rgba
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone();
+                        let qr_size = *state.qr_size.read().unwrap_or_else(|e| e.into_inner());
+                        let port = read_config(&state.config).port;
 
                         SetTextColor(hdc, 0x00b8a394); // Muted grey in BGR (#94a3b8)
                         let badge = if local_ip.starts_with("100.") || local_ip.contains(".ts.net") {
@@ -629,7 +673,7 @@ pub mod win_ui {
                         } else {
                             ""
                         };
-                        let info_text = format!("{} {}:53317{}", strings.ui_host_prefix, local_ip, badge);
+                        let info_text = format!("{} {}:{}{}", strings.ui_host_prefix, local_ip, port, badge);
                         let info_wide = OsStr::new(&info_text).encode_wide().collect::<Vec<_>>();
                         TextOutW(hdc, 40, 84, info_wide.as_ptr(), info_wide.len() as i32);
 
@@ -708,6 +752,34 @@ pub mod win_ui {
                     0
                 }
 
+                WM_APP_SHOW_WINDOW => {
+                    apply_language_to_controls(hwnd);
+                    ShowWindow(hwnd, SW_SHOW);
+                    ShowWindow(hwnd, SW_RESTORE);
+                    SetForegroundWindow(hwnd);
+                    0
+                }
+
+                WM_APP_HIDE_WINDOW => {
+                    ShowWindow(hwnd, SW_HIDE);
+                    0
+                }
+
+                WM_APP_CLOSE_WINDOW => {
+                    DestroyWindow(hwnd);
+                    0
+                }
+
+                WM_APP_UPDATE_LANG => {
+                    apply_language_to_controls(hwnd);
+                    0
+                }
+
+                WM_APP_REFRESH_PAINT => {
+                    InvalidateRect(hwnd, std::ptr::null(), 1);
+                    0
+                }
+
                 WM_CLOSE => {
                     // Intercept closing: hide to system tray instead of exiting!
                     ShowWindow(hwnd, SW_HIDE);
@@ -730,7 +802,7 @@ pub mod win_ui {
 pub mod win_ui {
     use crate::auth::PairingManager;
     use crate::clipboard::ClipboardManager;
-    use crate::config::AppConfig;
+    use crate::config::{SharedConfig, read_config, write_config};
     use crate::notification::NotificationManager;
     use crate::qr::QrManager;
     use gtk::gdk_pixbuf::PixbufLoader;
@@ -739,10 +811,9 @@ pub mod win_ui {
     use std::cell::RefCell;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, OnceLock};
-    use tokio::sync::RwLock;
     use tracing::error;
 
-    static CONFIG_STATE: OnceLock<Arc<RwLock<AppConfig>>> = OnceLock::new();
+    static CONFIG_STATE: OnceLock<SharedConfig> = OnceLock::new();
     static PAIRING_STATE: OnceLock<Arc<PairingManager>> = OnceLock::new();
     static START_MINIMIZED: AtomicBool = AtomicBool::new(false);
 
@@ -936,14 +1007,14 @@ pub mod win_ui {
 
         btn_downloads.connect_clicked(|_| {
             if let Some(cfg) = CONFIG_STATE.get() {
-                let conf = cfg.blocking_read();
+                let conf = read_config(cfg);
                 NotificationManager::open_directory(&conf.download_dir);
             }
         });
 
         btn_token.connect_clicked(|_| {
             if let Some(cfg) = CONFIG_STATE.get() {
-                let conf = cfg.blocking_read();
+                let conf = read_config(cfg);
                 if let Err(e) = ClipboardManager::set_text(&conf.token) {
                     error!("Failed to copy token: {}", e);
                 } else {
@@ -955,10 +1026,10 @@ pub mod win_ui {
 
         btn_browser.connect_clicked(|_| {
             if let (Some(cfg), Some(pairing)) = (CONFIG_STATE.get(), PAIRING_STATE.get()) {
-                let conf = cfg.blocking_read();
-                let host = conf.resolve_primary_host();
-                let port = conf.port;
-                drop(conf);
+                let (host, port) = {
+                    let conf = read_config(cfg);
+                    (conf.resolve_primary_host(), conf.port)
+                };
                 let pair_token = pairing.current_token();
                 let url = QrManager::pairing_url(&host, port, &pair_token);
                 NotificationManager::open_directory(&std::path::PathBuf::from(&url));
@@ -975,7 +1046,7 @@ pub mod win_ui {
         btn_regenerate.connect_clicked(|_| {
             if let (Some(cfg), Some(pairing)) = (CONFIG_STATE.get(), PAIRING_STATE.get()) {
                 let lang = {
-                    let mut conf = cfg.blocking_write();
+                    let mut conf = write_config(cfg);
                     conf.revoke_all_tokens();
                     let _ = conf.save();
                     conf.language
@@ -1009,11 +1080,14 @@ pub mod win_ui {
         let (Some(cfg), Some(pairing)) = (CONFIG_STATE.get(), PAIRING_STATE.get()) else {
             return;
         };
-        let conf = cfg.blocking_read();
-        let strings = crate::i18n::t(conf.language);
-        let primary_host = conf.resolve_primary_host();
-        let port = conf.port;
-        drop(conf);
+        let (strings, primary_host, port) = {
+            let conf = read_config(cfg);
+            (
+                crate::i18n::t(conf.language),
+                conf.resolve_primary_host(),
+                conf.port,
+            )
+        };
         let pair_token = pairing.current_token();
         let pair_url = QrManager::pairing_url(&primary_host, port, &pair_token);
 
@@ -1056,7 +1130,7 @@ pub mod win_ui {
     }
 
     pub fn start_ui_thread(
-        config: Arc<RwLock<AppConfig>>,
+        config: SharedConfig,
         pairing: Arc<PairingManager>,
         start_minimized: bool,
     ) {
@@ -1129,18 +1203,60 @@ pub mod win_ui {
 #[cfg(all(not(windows), not(target_os = "linux")))]
 pub mod win_ui {
     use crate::auth::PairingManager;
-    use crate::config::AppConfig;
+    use crate::config::SharedConfig;
     use std::sync::Arc;
-    use tokio::sync::RwLock;
 
     pub fn start_ui_thread(
-        _config: Arc<RwLock<AppConfig>>,
+        _config: SharedConfig,
         _pairing: Arc<PairingManager>,
         _start_minimized: bool,
     ) {}
+    pub fn focus_existing_instance() {}
     pub fn show_window() {}
     pub fn hide_window() {}
     pub fn close_window() {}
     pub fn update_language() {}
     pub fn refresh_pairing_state() {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::win_ui;
+    use crate::config::{AppConfig, read_config};
+    use crate::i18n::Language;
+    use std::path::PathBuf;
+    use std::sync::{Arc, RwLock};
+
+    #[tokio::test]
+    async fn test_ui_refresh_and_config_read_inside_tokio_worker_does_not_panic() {
+        let config = Arc::new(RwLock::new(AppConfig {
+            device_name: "TestPC".to_string(),
+            port: 53317,
+            token: "secret123".to_string(),
+            device_tokens: Vec::new(),
+            download_dir: PathBuf::from("./downloads"),
+            auto_update: false,
+            autostart: false,
+            shortcut_url: None,
+            notifications_enabled: false,
+            play_sound: false,
+            open_folder_on_receive: false,
+            clipboard_sync: true,
+            language: Language::En,
+            custom_host: None,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
+            config_path: None,
+        }));
+
+        let handle = tokio::spawn(async move {
+            let port = read_config(&config).port;
+            assert_eq!(port, 53317);
+            win_ui::refresh_pairing_state();
+            win_ui::show_window();
+            win_ui::update_language();
+        });
+
+        handle.await.unwrap();
+    }
 }

@@ -716,7 +716,7 @@ pub async fn redeem_pairing_handler(
         .to_string();
 
     let (device, device_name) = {
-        let mut conf = state.config.write().await;
+        let mut conf = crate::config::write_config(&state.config);
         let device = conf.issue_device_token(label);
         if let Err(e) = conf.save() {
             tracing::warn!("Failed to persist device token: {}", e);
@@ -739,7 +739,7 @@ pub async fn setup_page_handler(
     headers: axum::http::HeaderMap,
     Query(query): Query<SetupQuery>,
 ) -> impl IntoResponse {
-    let conf = state.config.read().await;
+    let conf = crate::config::read_config(&state.config);
 
     let lang = query
         .lang

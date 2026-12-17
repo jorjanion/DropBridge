@@ -6,7 +6,7 @@ pub mod routes_share;
 pub mod routes_upload;
 
 use crate::auth::{AuthRateLimiter, PairingManager};
-use crate::config::AppConfig;
+use crate::config::{AppConfig, SharedConfig};
 use axum::{
     Json, Router,
     body::Body,
@@ -19,8 +19,8 @@ use axum::{
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
-use tokio::sync::{RwLock, broadcast, watch};
+use std::sync::{Arc, RwLock};
+use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 use tower_http::trace::TraceLayer;
 use tracing::{error, info};
@@ -41,7 +41,7 @@ pub enum ServerEvent {
 
 #[derive(Clone)]
 pub struct AppState {
-    pub config: Arc<RwLock<AppConfig>>,
+    pub config: SharedConfig,
     pub pairing: Arc<PairingManager>,
     pub pair_rate_limiter: Arc<AuthRateLimiter>,
     pub shared_files: Arc<routes_share::ShareStore>,

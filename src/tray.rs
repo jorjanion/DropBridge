@@ -1,12 +1,11 @@
 use crate::autostart::AutostartManager;
 use crate::clipboard::ClipboardManager;
-use crate::config::AppConfig;
+use crate::config::{AppConfig, SharedConfig, read_config, write_config};
 use crate::i18n::{Language, t};
 use crate::notification::NotificationManager;
 use crate::ui::win_ui;
 use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use std::sync::Arc;
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::mpsc;
 use tracing::{error, info};
 use tray_icon::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -27,8 +26,8 @@ pub struct TrayManager;
 
 impl TrayManager {
     pub fn spawn_tray(
-        config: Arc<RwLock<AppConfig>>,
-        cmd_tx: mpsc::Sender<TrayCommand>,
+        config: SharedConfig,
+        cmd_tx: mpsc::UnboundedSender<TrayCommand>,
     ) -> std::thread::JoinHandle<()> {
         std::thread::spawn(move || {
             if let Err(e) = run_tray_loop(config, cmd_tx) {
@@ -47,8 +46,8 @@ fn load_tray_icon() -> Result<tray_icon::Icon, Box<dyn std::error::Error + Send 
 }
 
 fn run_tray_loop(
-    config: Arc<RwLock<AppConfig>>,
-    cmd_tx: mpsc::Sender<TrayCommand>,
+    config: SharedConfig,
+    cmd_tx: mpsc::UnboundedSender<TrayCommand>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     #[cfg(target_os = "linux")]
     gtk::init().map_err(|e| format!("Failed to initialize GTK for system tray: {}", e))?;
@@ -63,7 +62,7 @@ fn run_tray_loop(
     };
 
     let endpoints = AppConfig::get_available_endpoints();
-    let conf = config.blocking_read();
+    let conf = read_config(&config);
     let port = conf.port;
     let is_autostart = AutostartManager::is_enabled();
     let is_notif = conf.notifications_enabled;
@@ -234,7 +233,7 @@ fn run_tray_loop(
             }
 
             // Wait for messages with low latency and 0% CPU consumption
-            MsgWaitForMultipleObjectsEx(0, std::ptr::null(), 20, QS_ALLINPUT, 0);
+            MsgWaitForMultipleObjectsEx(0, std::ptr::null(), 100, QS_ALLINPUT, 0);
         }
 
         #[cfg(target_os = "linux")]
@@ -253,14 +252,14 @@ fn run_tray_loop(
             if event.id == open_id {
                 win_ui::show_window();
             } else if event.id == dl_id {
-                let conf = config.blocking_read();
+                let conf = read_config(&config);
                 NotificationManager::open_directory(&conf.download_dir);
             } else if event.id == send_files_id {
-                let _ = cmd_tx.blocking_send(TrayCommand::ShareFiles);
+                let _ = cmd_tx.send(TrayCommand::ShareFiles);
             } else if event.id == clear_shared_id {
-                let _ = cmd_tx.blocking_send(TrayCommand::ClearSharedFiles);
+                let _ = cmd_tx.send(TrayCommand::ClearSharedFiles);
             } else if event.id == token_id {
-                let conf = config.blocking_read();
+                let conf = read_config(&config);
                 if let Err(e) = ClipboardManager::set_text(&conf.token) {
                     error!("Failed to copy token: {}", e);
                 } else {
@@ -268,9 +267,9 @@ fn run_tray_loop(
                     NotificationManager::notify_message(strings.ui_title, strings.token_copied);
                 }
             } else if event.id == regen_id {
-                let _ = cmd_tx.blocking_send(TrayCommand::RegenerateToken);
+                let _ = cmd_tx.send(TrayCommand::RegenerateToken);
             } else if event.id == web_id {
-                let _ = cmd_tx.blocking_send(TrayCommand::PairDevice);
+                let _ = cmd_tx.send(TrayCommand::PairDevice);
             } else if event.id == autostart_id {
                 let is_enabled = AutostartManager::is_enabled();
                 let new_state = !is_enabled;
@@ -278,32 +277,32 @@ fn run_tray_loop(
                     error!("Failed to toggle autostart: {}", e);
                 } else {
                     autostart_item.set_checked(new_state);
-                    let mut conf = config.blocking_write();
+                    let mut conf = write_config(&config);
                     conf.autostart = new_state;
                     let _ = conf.save();
                 }
             } else if event.id == notif_id {
-                let mut conf = config.blocking_write();
+                let mut conf = write_config(&config);
                 conf.notifications_enabled = !conf.notifications_enabled;
                 notif_item.set_checked(conf.notifications_enabled);
                 let _ = conf.save();
             } else if event.id == sound_id {
-                let mut conf = config.blocking_write();
+                let mut conf = write_config(&config);
                 conf.play_sound = !conf.play_sound;
                 sound_item.set_checked(conf.play_sound);
                 let _ = conf.save();
             } else if event.id == open_folder_id {
-                let mut conf = config.blocking_write();
+                let mut conf = write_config(&config);
                 conf.open_folder_on_receive = !conf.open_folder_on_receive;
                 open_folder_item.set_checked(conf.open_folder_on_receive);
                 let _ = conf.save();
             } else if event.id == clipboard_id {
-                let mut conf = config.blocking_write();
+                let mut conf = write_config(&config);
                 conf.clipboard_sync = !conf.clipboard_sync;
                 clipboard_item.set_checked(conf.clipboard_sync);
                 let _ = conf.save();
             } else if event.id == auto_update_id {
-                let mut conf = config.blocking_write();
+                let mut conf = write_config(&config);
                 conf.auto_update = !conf.auto_update;
                 auto_update_item.set_checked(conf.auto_update);
                 let _ = conf.save();
@@ -312,7 +311,7 @@ fn run_tray_loop(
             {
                 if current_lang != lang {
                     current_lang = lang;
-                    let mut conf = config.blocking_write();
+                    let mut conf = write_config(&config);
                     conf.language = lang;
                     let _ = conf.save();
                     drop(conf);
@@ -352,7 +351,7 @@ fn run_tray_loop(
             {
                 let clicked_ip_opt = clicked_ip_opt.clone();
                 let (is_auto_now, active_ips, host_display) = {
-                    let mut conf = config.blocking_write();
+                    let mut conf = write_config(&config);
                     if let Some(clicked_ip) = clicked_ip_opt {
                         if conf.runtime_bind_override.is_some() {
                             let resolved_ips: Vec<String> = conf
@@ -441,17 +440,17 @@ fn run_tray_loop(
                 }
 
                 win_ui::refresh_pairing_state();
-                let _ = cmd_tx.blocking_send(TrayCommand::ReloadNetwork);
+                let _ = cmd_tx.send(TrayCommand::ReloadNetwork);
 
                 NotificationManager::notify_message(
                     "Drop Bridge",
                     &format!("Listening on: {}", host_display),
                 );
             } else if event.id == update_id {
-                let _ = cmd_tx.blocking_send(TrayCommand::CheckUpdate);
+                let _ = cmd_tx.send(TrayCommand::CheckUpdate);
             } else if event.id == exit_id {
                 win_ui::close_window();
-                let _ = cmd_tx.blocking_send(TrayCommand::Exit);
+                let _ = cmd_tx.send(TrayCommand::Exit);
                 break 'tray_loop;
             }
         }
