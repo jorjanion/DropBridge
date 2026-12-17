@@ -1315,20 +1315,6 @@ pub async fn setup_page_handler(
             margin-top: 8px;
             border: 1px solid var(--border);
         }}
-        .quickshare-box {{
-            background: rgba(16, 185, 129, 0.08);
-            border: 1px solid rgba(16, 185, 129, 0.25);
-            border-radius: 16px;
-            padding: 14px 16px;
-            font-size: 13px;
-            line-height: 1.5;
-            color: var(--text-muted);
-        }}
-        .quickshare-box strong {{
-            display: block;
-            color: var(--text);
-            margin-bottom: 4px;
-        }}
         .btn {{
             display: block;
             width: 100%;
@@ -1453,11 +1439,6 @@ pub async fn setup_page_handler(
                 <div id="clipboard-status" class="status-msg" role="status" aria-live="polite"></div>
                 <div id="clipboard-image-preview" style="display:none;"></div>
             </div>
-
-            <div class="quickshare-box">
-                <strong>{web_quickshare_title}</strong>
-                {web_quickshare_body}
-            </div>
         </div>
 
         <div id="panel-ios" style="{panel_ios_display}">
@@ -1501,7 +1482,7 @@ pub async fn setup_page_handler(
         tab_ios_class = tab_ios_class,
         tab_web_selected = tab_web_selected,
         tab_ios_selected = tab_ios_selected,
-        tab_android = strings.setup_tab_android,
+        tab_android = strings.setup_tab_web,
         tab_ios = strings.setup_tab_ios,
         panel_web_display = panel_web_display,
         panel_ios_display = panel_ios_display,
@@ -1519,8 +1500,6 @@ pub async fn setup_page_handler(
         web_clipboard_placeholder = strings.setup_web_clipboard_placeholder,
         web_send_text = strings.setup_web_send_text,
         web_get_clipboard = strings.setup_web_get_clipboard,
-        web_quickshare_title = strings.setup_web_quickshare_title,
-        web_quickshare_body = strings.setup_web_quickshare_body,
         shortcut_install_url = escaped_install_url,
         btn_install = strings.setup_btn_install,
         btn_connect = strings.setup_btn_connect,
@@ -1603,10 +1582,6 @@ mod tests {
             clipboard_sync: true,
             language: crate::i18n::Language::En,
             custom_host: None,
-            quickshare_enabled: true,
-            quickshare_visibility: crate::config::QuickShareVisibility::Visible,
-            quickshare_auto_accept: false,
-            quickshare_port: None,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
             config_path: None,
@@ -1693,7 +1668,7 @@ mod tests {
         assert!(html.contains("/api/v1/clipboard"));
         assert!(html.contains(r#"id="shared-files-list""#));
         assert!(html.contains("/api/v1/shared"));
-        assert!(html.contains("Quick Share"));
+        assert!(!html.contains("Quick Share"));
         assert!(!html.contains("my_secret_123"));
     }
 

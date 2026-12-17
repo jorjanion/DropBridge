@@ -285,7 +285,6 @@ impl HttpServerManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::QuickShareVisibility;
     use crate::i18n::Language;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -305,10 +304,6 @@ mod tests {
             clipboard_sync: true,
             language: Language::En,
             custom_host: None,
-            quickshare_enabled: true,
-            quickshare_visibility: QuickShareVisibility::Visible,
-            quickshare_auto_accept: false,
-            quickshare_port: None,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
             config_path: None,

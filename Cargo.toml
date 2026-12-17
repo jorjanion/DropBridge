@@ -7,10 +7,6 @@ description = "Ultra-lightweight, native, secure DropBridge file transfer for Wi
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/jorjanion/DropBridge"
 
-[features]
-default = ["quickshare"]
-quickshare = ["dep:rqs_lib"]
-
 [dependencies]
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io"] }
@@ -36,7 +32,6 @@ directories = "6.0"
 sanitize-filename = "0.6"
 tray-icon = "0.26"
 muda = "0.21"
-rqs_lib = { path = "crates/rqs_lib", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

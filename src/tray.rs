@@ -3,7 +3,6 @@ use crate::clipboard::ClipboardManager;
 use crate::config::AppConfig;
 use crate::i18n::{Language, t};
 use crate::notification::NotificationManager;
-use crate::quickshare::QuickShareManager;
 use crate::ui::win_ui;
 use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use std::sync::Arc;
@@ -14,13 +13,11 @@ use tray_icon::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
 pub enum TrayCommand {
     PairDevice,
     ShareFiles,
-    SendViaQuickShare,
     ClearSharedFiles,
     OpenDownloads,
     CopyToken,
     RegenerateToken,
     ToggleAutostart,
-    ToggleQuickShare(bool),
     ReloadNetwork,
     CheckUpdate,
     Exit,
@@ -73,7 +70,6 @@ fn run_tray_loop(
     let is_sound = conf.play_sound;
     let is_open_folder = conf.open_folder_on_receive;
     let is_clipboard = conf.clipboard_sync;
-    let is_quickshare = conf.quickshare_enabled;
     let is_auto_update = conf.auto_update;
     let active_bind_ips: Vec<String> = if !conf.effective_bind_entries().is_empty() {
         conf.resolve_bind_addrs_with_endpoints(&endpoints)
@@ -102,15 +98,9 @@ fn run_tray_loop(
     let header_item = MenuItem::new(header_title, false, None);
     let sep1 = PredefinedMenuItem::separator();
 
-    let quickshare_supported = QuickShareManager::is_supported();
     let open_item = MenuItem::new(strings.tray_open, true, None);
     let dl_item = MenuItem::new(strings.tray_downloads, true, None);
     let send_files_item = MenuItem::new(strings.tray_send_files, true, None);
-    let send_quickshare_item = MenuItem::new(
-        strings.tray_send_quickshare,
-        quickshare_supported,
-        None,
-    );
     let clear_shared_item = MenuItem::new(strings.tray_clear_shared, true, None);
     let token_item = MenuItem::new(strings.tray_copy_token, true, None);
     let regen_item = MenuItem::new(strings.tray_regenerate_token, true, None);
@@ -126,12 +116,6 @@ fn run_tray_loop(
         CheckMenuItem::new(strings.tray_open_folder, true, is_open_folder, None);
     let clipboard_item =
         CheckMenuItem::new(strings.tray_clipboard, true, is_clipboard, None);
-    let quickshare_item = CheckMenuItem::new(
-        strings.tray_quickshare,
-        quickshare_supported,
-        quickshare_supported && is_quickshare,
-        None,
-    );
     let auto_update_item =
         CheckMenuItem::new(strings.tray_auto_update, true, is_auto_update, None);
 
@@ -172,7 +156,6 @@ fn run_tray_loop(
         &sound_item,
         &open_folder_item,
         &clipboard_item,
-        &quickshare_item,
         &auto_update_item,
         &network_submenu,
         &lang_submenu,
@@ -186,7 +169,6 @@ fn run_tray_loop(
     let open_id = open_item.id().clone();
     let dl_id = dl_item.id().clone();
     let send_files_id = send_files_item.id().clone();
-    let send_quickshare_id = send_quickshare_item.id().clone();
     let clear_shared_id = clear_shared_item.id().clone();
     let token_id = token_item.id().clone();
     let regen_id = regen_item.id().clone();
@@ -197,7 +179,6 @@ fn run_tray_loop(
     let sound_id = sound_item.id().clone();
     let open_folder_id = open_folder_item.id().clone();
     let clipboard_id = clipboard_item.id().clone();
-    let quickshare_id = quickshare_item.id().clone();
     let auto_update_id = auto_update_item.id().clone();
 
     let update_id = update_item.id().clone();
@@ -209,7 +190,6 @@ fn run_tray_loop(
         &open_item,
         &dl_item,
         &send_files_item,
-        &send_quickshare_item,
         &clear_shared_item,
         &token_item,
         &regen_item,
@@ -277,8 +257,6 @@ fn run_tray_loop(
                 NotificationManager::open_directory(&conf.download_dir);
             } else if event.id == send_files_id {
                 let _ = cmd_tx.blocking_send(TrayCommand::ShareFiles);
-            } else if event.id == send_quickshare_id {
-                let _ = cmd_tx.blocking_send(TrayCommand::SendViaQuickShare);
             } else if event.id == clear_shared_id {
                 let _ = cmd_tx.blocking_send(TrayCommand::ClearSharedFiles);
             } else if event.id == token_id {
@@ -324,20 +302,6 @@ fn run_tray_loop(
                 conf.clipboard_sync = !conf.clipboard_sync;
                 clipboard_item.set_checked(conf.clipboard_sync);
                 let _ = conf.save();
-            } else if event.id == quickshare_id {
-                let new_state = {
-                    let mut conf = config.blocking_write();
-                    conf.quickshare_enabled = !conf.quickshare_enabled;
-                    conf.quickshare_visibility = if conf.quickshare_enabled {
-                        crate::config::QuickShareVisibility::Visible
-                    } else {
-                        crate::config::QuickShareVisibility::Invisible
-                    };
-                    quickshare_item.set_checked(conf.quickshare_enabled);
-                    let _ = conf.save();
-                    conf.quickshare_enabled
-                };
-                let _ = cmd_tx.blocking_send(TrayCommand::ToggleQuickShare(new_state));
             } else if event.id == auto_update_id {
                 let mut conf = config.blocking_write();
                 conf.auto_update = !conf.auto_update;
@@ -361,7 +325,6 @@ fn run_tray_loop(
                     open_item.set_text(new_strings.tray_open);
                     dl_item.set_text(new_strings.tray_downloads);
                     send_files_item.set_text(new_strings.tray_send_files);
-                    send_quickshare_item.set_text(new_strings.tray_send_quickshare);
                     clear_shared_item.set_text(new_strings.tray_clear_shared);
                     token_item.set_text(new_strings.tray_copy_token);
                     regen_item.set_text(new_strings.tray_regenerate_token);
@@ -372,7 +335,6 @@ fn run_tray_loop(
                     sound_item.set_text(new_strings.tray_sound);
                     open_folder_item.set_text(new_strings.tray_open_folder);
                     clipboard_item.set_text(new_strings.tray_clipboard);
-                    quickshare_item.set_text(new_strings.tray_quickshare);
                     auto_update_item.set_text(new_strings.tray_auto_update);
                     lang_submenu.set_text(new_strings.tray_language);
                     update_item.set_text(new_strings.tray_check_updates);

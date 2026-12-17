@@ -9,7 +9,6 @@ pub mod i18n;
 pub mod mdns;
 pub mod notification;
 pub mod qr;
-pub mod quickshare;
 pub mod server;
 pub mod tray;
 pub mod ui;
@@ -17,16 +16,14 @@ pub mod updater;
 
 use autostart::AutostartManager;
 use clipboard::ClipboardManager;
-use config::{AppConfig, QuickShareVisibility};
+use config::AppConfig;
 use mdns::MdnsResponder;
 use notification::NotificationManager;
 use qr::QrManager;
-use quickshare::QuickShareManager;
 use server::{AppState, HttpServerManager, ServerEvent, create_router};
 use std::path::PathBuf;
-use std::sync::Arc;
 use tokio::sync::mpsc;
-use tracing::{error, info, warn};
+use tracing::{error, info};
 use tray::{TrayCommand, TrayManager};
 use ui::win_ui;
 use updater::AutoUpdater;
@@ -53,7 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "drop_bridge=info,tower_http=info,rqs_lib=info".into()),
+                .unwrap_or_else(|_| "drop_bridge=info,tower_http=info".into()),
         )
         .init();
 
@@ -151,20 +148,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Start auto-updater background checker
     AutoUpdater::spawn_background_checker(state.config.clone());
 
-    // Start Android Quick Share (Nearby Share) backend if enabled and supported
-    let mut quickshare_mgr: Option<Arc<QuickShareManager>> =
-        if config.quickshare_enabled && QuickShareManager::is_supported() {
-            match QuickShareManager::start(state.config.clone(), state.event_tx.clone()).await {
-                Ok(mgr) => Some(Arc::new(mgr)),
-                Err(e) => {
-                    error!("Failed to start Quick Share backend: {}", e);
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
     let config_arc = state.config.clone();
 
     // Sync autostart command if enabled (ensures --minimized flag is present)
@@ -241,76 +224,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     }
                 });
             }
-            TrayCommand::SendViaQuickShare => {
-                let state_clone = state.clone();
-                let config_clone = config_arc.clone();
-                let qs_opt = quickshare_mgr.clone();
-                tokio::spawn(async move {
-                    let lang = config_clone.read().await.language;
-                    let strings = crate::i18n::t(lang);
-                    let title = strings.tray_send_quickshare.to_string();
-                    let picked = tokio::task::spawn_blocking(move || pick_files_native(&title))
-                        .await
-                        .unwrap_or_default();
-                    if picked.is_empty() {
-                        return;
-                    }
-                    // Also expose in web share store as a zero-friction fallback
-                    let added = state_clone.shared_files.add_files(picked.clone());
-                    if added.is_empty() {
-                        return;
-                    }
-
-                    let Some(qs) = qs_opt else {
-                        NotificationManager::notify_message(
-                            strings.ui_title,
-                            strings.notif_quickshare_none_found,
-                        );
-                        win_ui::show_window();
-                        return;
-                    };
-
-                    NotificationManager::notify_message(
-                        strings.ui_title,
-                        strings.notif_quickshare_searching,
-                    );
-                    match qs.discover_peers(std::time::Duration::from_secs(6)).await {
-                        Ok(peers) if !peers.is_empty() => {
-                            let peer = &peers[0];
-                            match qs.send_files(peer, picked).await {
-                                Ok(()) => {
-                                    let msg = strings
-                                        .notif_quickshare_sent_fmt
-                                        .replacen("{}", &added.len().to_string(), 1)
-                                        .replacen("{}", &peer.name, 1);
-                                    NotificationManager::notify_message(strings.ui_title, &msg);
-                                }
-                                Err(e) => {
-                                    warn!("Failed to send files via Quick Share: {}", e);
-                                    NotificationManager::notify_message(
-                                        strings.ui_title,
-                                        strings.notif_quickshare_none_found,
-                                    );
-                                }
-                            }
-                        }
-                        Ok(_) => {
-                            NotificationManager::notify_message(
-                                strings.ui_title,
-                                strings.notif_quickshare_none_found,
-                            );
-                            win_ui::show_window();
-                        }
-                        Err(e) => {
-                            warn!("Quick Share discovery failed: {}", e);
-                            NotificationManager::notify_message(
-                                strings.ui_title,
-                                strings.notif_quickshare_none_found,
-                            );
-                        }
-                    }
-                });
-            }
             TrayCommand::ClearSharedFiles => {
                 state.shared_files.clear();
                 info!("Cleared shared files list");
@@ -348,20 +261,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     let mut conf = config_arc.write().await;
                     conf.autostart = !is_enabled;
                     let _ = conf.save();
-                }
-            }
-            TrayCommand::ToggleQuickShare(enabled) => {
-                if enabled {
-                    if let Some(mgr) = &quickshare_mgr {
-                        mgr.set_visibility(QuickShareVisibility::Visible);
-                    } else if QuickShareManager::is_supported() {
-                        match QuickShareManager::start(config_arc.clone(), state.event_tx.clone()).await {
-                            Ok(mgr) => quickshare_mgr = Some(Arc::new(mgr)),
-                            Err(e) => error!("Failed to start Quick Share backend: {}", e),
-                        }
-                    }
-                } else if let Some(mgr) = &quickshare_mgr {
-                    mgr.set_visibility(QuickShareVisibility::Invisible);
                 }
             }
             TrayCommand::ReloadNetwork => {

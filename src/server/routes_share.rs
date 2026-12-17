@@ -347,7 +347,7 @@ pub async fn download_by_ticket_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{AppConfig, QuickShareVisibility};
+    use crate::config::AppConfig;
     use crate::i18n::Language;
     use crate::server::create_router;
     use axum::body::to_bytes;
@@ -369,10 +369,6 @@ mod tests {
             clipboard_sync: false,
             language: Language::En,
             custom_host: None,
-            quickshare_enabled: false,
-            quickshare_visibility: QuickShareVisibility::Invisible,
-            quickshare_auto_accept: false,
-            quickshare_port: None,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
             config_path: None,

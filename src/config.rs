@@ -10,7 +10,6 @@ const QUALIFIER: &str = "com";
 const ORGANIZATION: &str = "jorjanion";
 const APPLICATION: &str = "DropBridge";
 pub const DEFAULT_PORT: u16 = 53317;
-pub const DEFAULT_QUICKSHARE_PORT: u16 = 53318;
 pub const MAX_DEVICE_TOKENS: usize = 50;
 
 fn default_true() -> bool {
@@ -19,14 +18,6 @@ fn default_true() -> bool {
 
 fn default_false() -> bool {
     false
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum QuickShareVisibility {
-    #[default]
-    Visible,
-    Invisible,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -61,14 +52,6 @@ pub struct AppConfig {
     pub language: Language,
     #[serde(default)]
     pub custom_host: Option<String>,
-    #[serde(default = "default_true")]
-    pub quickshare_enabled: bool,
-    #[serde(default)]
-    pub quickshare_visibility: QuickShareVisibility,
-    #[serde(default = "default_false")]
-    pub quickshare_auto_accept: bool,
-    #[serde(default)]
-    pub quickshare_port: Option<u16>,
     #[serde(default)]
     pub bind_addresses: Vec<String>,
     #[serde(skip)]
@@ -154,10 +137,6 @@ impl AppConfig {
                 clipboard_sync: true,
                 language: Language::En,
                 custom_host: None,
-                quickshare_enabled: true,
-                quickshare_visibility: QuickShareVisibility::Visible,
-                quickshare_auto_accept: false,
-                quickshare_port: None,
                 bind_addresses: Vec::new(),
                 runtime_bind_override: None,
                 config_path: Some(path.clone()),
@@ -184,10 +163,6 @@ impl AppConfig {
             clipboard_sync: true,
             language: Language::En,
             custom_host: None,
-            quickshare_enabled: true,
-            quickshare_visibility: QuickShareVisibility::Visible,
-            quickshare_auto_accept: false,
-            quickshare_port: None,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
             config_path: None,
@@ -624,10 +599,6 @@ mod tests {
             clipboard_sync: true,
             language: Language::Es,
             custom_host: Some("100.115.92.10".to_string()),
-            quickshare_enabled: true,
-            quickshare_visibility: QuickShareVisibility::Visible,
-            quickshare_auto_accept: false,
-            quickshare_port: Some(53318),
             bind_addresses: vec!["100.115.92.10".to_string()],
             runtime_bind_override: Some(vec!["127.0.0.1".to_string()]),
             config_path: None,
@@ -648,10 +619,6 @@ mod tests {
         assert_eq!(config.clipboard_sync, deserialized.clipboard_sync);
         assert_eq!(config.language, deserialized.language);
         assert_eq!(config.custom_host, deserialized.custom_host);
-        assert_eq!(config.quickshare_enabled, deserialized.quickshare_enabled);
-        assert_eq!(config.quickshare_visibility, deserialized.quickshare_visibility);
-        assert_eq!(config.quickshare_auto_accept, deserialized.quickshare_auto_accept);
-        assert_eq!(config.quickshare_port, deserialized.quickshare_port);
         assert_eq!(config.bind_addresses, deserialized.bind_addresses);
         assert!(deserialized.runtime_bind_override.is_none());
         assert!(deserialized.config_path.is_none());
@@ -665,13 +632,14 @@ mod tests {
             "token": "abc",
             "download_dir": "./downloads",
             "auto_update": true,
-            "autostart": false
+            "autostart": false,
+            "quickshare_enabled": true,
+            "quickshare_visibility": "visible",
+            "quickshare_auto_accept": false,
+            "quickshare_port": 53318
         }"#;
         let deserialized: AppConfig = serde_json::from_str(legacy_json).unwrap();
-        assert!(deserialized.quickshare_enabled);
-        assert_eq!(deserialized.quickshare_visibility, QuickShareVisibility::Visible);
-        assert!(!deserialized.quickshare_auto_accept);
-        assert!(deserialized.quickshare_port.is_none());
+        assert_eq!(deserialized.device_name, "LegacyPC");
         assert!(deserialized.bind_addresses.is_empty());
         assert!(deserialized.device_tokens.is_empty());
         assert!(deserialized.runtime_bind_override.is_none());
@@ -695,10 +663,6 @@ mod tests {
             clipboard_sync: true,
             language: Language::En,
             custom_host: Some("my-pc.tailnet-xyz.ts.net".to_string()),
-            quickshare_enabled: true,
-            quickshare_visibility: QuickShareVisibility::Visible,
-            quickshare_auto_accept: false,
-            quickshare_port: None,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
             config_path: None,
@@ -818,10 +782,6 @@ mod tests {
             clipboard_sync: true,
             language: Language::En,
             custom_host: None,
-            quickshare_enabled: true,
-            quickshare_visibility: QuickShareVisibility::Visible,
-            quickshare_auto_accept: false,
-            quickshare_port: None,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
             config_path: None,
@@ -880,10 +840,6 @@ mod tests {
             clipboard_sync: true,
             language: Language::En,
             custom_host: None,
-            quickshare_enabled: true,
-            quickshare_visibility: QuickShareVisibility::Visible,
-            quickshare_auto_accept: false,
-            quickshare_port: None,
             bind_addresses: vec!["100.80.1.5".to_string(), "10.147.20.12".to_string()],
             runtime_bind_override: None,
             config_path: None,
@@ -941,10 +897,6 @@ mod tests {
             clipboard_sync: true,
             language: Language::En,
             custom_host: None,
-            quickshare_enabled: true,
-            quickshare_visibility: QuickShareVisibility::Visible,
-            quickshare_auto_accept: false,
-            quickshare_port: None,
             bind_addresses: Vec::new(),
             runtime_bind_override: None,
             config_path: None,
