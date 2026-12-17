@@ -5,7 +5,7 @@
 <h1 align="center">Drop Bridge</h1>
 
 <p align="center">
-  <strong>Native, blazing-fast file transfers from iPhone, iPad, and Android to Windows and Linux.</strong><br>
+  <strong>Native, blazing-fast file transfers from iPhone, iPad, and any web browser to Windows and Linux.</strong><br>
   No third-party mobile apps, no cloud accounts, and no subscriptions.
 </p>
 
@@ -51,8 +51,8 @@ Instead of requiring an App Store download or sending your personal files throug
 ## Key Features
 
 * **100% Local & Private**: Direct peer-to-peer Wi-Fi streaming. Your photos and files never leave your home network.
-* **Tailscale & VPN Ready**: Works seamlessly across subnets, mobile data, and planet-wide via Tailscale CGNAT (`100.64.0.0/10`) or custom VPN tunnels.
-* **Zero Third-Party Apps**: Uses an official Apple Shortcut on iOS/iPadOS and native **Quick Share (Nearby Share)** on Android.
+* **Tailscale & VPN Ready**: Automatically binds to both your local LAN and Tailscale (`100.64.0.0/10`) interfaces, adapting live when networks connect or disconnect.
+* **Zero Third-Party Apps**: Uses an official Apple Shortcut on iOS/iPadOS and a built-in lightweight web portal from any mobile or desktop browser.
 * **Blazing Fast**: Uses chunked disk streaming with constant memory usage (under 15 MB RAM on PC). Transfer gigabyte-sized videos without buffering or RAM spikes.
 * **Zero-Config Discovery**: Automatic local detection via mDNS and LAN fallback.
 * **Secure by Default**: Cryptographic Bearer token authorization blocks unwanted transfers on shared Wi-Fi networks.
@@ -102,11 +102,9 @@ Setting up Drop Bridge takes less than a minute.
   * 📥 **Get clipboard**: Pulls the text currently on your PC clipboard directly into your iPhone.
 * You can also select any text on your iPhone (in Safari, Notes, or Messages), tap **Share**, and pick **Drop Bridge** to copy it instantly to your PC!
 
-### Android Quick Share (Nearby Share)
-* Make sure your Android phone and PC are on the same local Wi-Fi network (or within Bluetooth range).
-* On Android, open any photo, file, or text, tap **Share → Quick Share**, and select your PC (`device_name`).
-* Confirm the PIN prompt on your PC (or set `"quickshare_auto_accept": true` in `config.json` for trusted networks).
-* Received files are saved to `Downloads\DropBridge` and shared text/URLs are copied to your PC clipboard when **Sync Clipboard** is enabled.
+### Web Transfer Portal (Any Browser)
+* Scan the QR code in Drop Bridge (or open `http://<LAN-or-Tailscale-IP>:53317/setup`) from Android, another laptop, or any browser.
+* Send files to your PC, download files shared from your PC, and sync clipboard text without installing any app.
 
 ### Linux Firewall Configuration
 If your Linux distribution uses a restrictive firewall, allow incoming connections on the default HTTP server port (**TCP `53317`**, configurable via `port` in `config.json`):
@@ -150,17 +148,18 @@ Right-click the Drop Bridge icon in the Windows taskbar tray to access quick set
 
 * **Open Drop Bridge**: Show the QR pairing window at any time.
 * **Open Downloads**: Quick shortcut to your received files folder.
-* **Copy Token**: Copy your security token to the clipboard.
+* **Send Files to Phone...**: Pick files from your PC to make them available for download in the web portal.
+* **Open in Browser**: Launch the local web transfer and pairing portal.
 * **Settings**:
   * **Start with Windows**: Toggle automatic startup on login.
   * **System Notifications**: Enable or mute desktop toast notifications.
   * **Sound on Receive**: Play a subtle audio chime when a file arrives.
   * **Open Folder on Receive**: Automatically pop open the destination folder.
   * **Sync Clipboard**: Keep clipboard synchronization active.
-  * **Quick Share (Android)**: Toggle Android Quick Share visibility (`Visible` / `Invisible`) at runtime.
-  * **Network Interface**: Select active adapter (Auto / LAN vs detected Tailscale or VPN IP).
+  * **Network Interface**: Leave on **Auto (LAN + Tailscale)** or pin specific detected adapters.
   * **Automatic Updates**: Check and update silently in the background.
   * **Language**: Switch instantly between English, Spanish, Chinese, Portuguese, French, German, Italian, or Japanese.
+  * Includes quick actions to **Copy Token**, **Regenerate Token**, **Clear Shared Files**, and **Check for Updates**.
 
 ---
 
@@ -168,18 +167,11 @@ Right-click the Drop Bridge icon in the Windows taskbar tray to access quick set
 
 Requirements:
 * [Rust](https://www.rust-lang.org/) (2024 edition or newer)
-* [Protocol Buffers compiler (`protoc`)](https://protobuf.dev/installation/) — required by the default `quickshare` feature
 
 ```bash
 git clone https://github.com/jorjanion/DropBridge.git
 cd DropBridge
 cargo build --release
-```
-
-To build the ultra-lightweight HTTP-only variant without Quick Share (no `protoc` required):
-
-```bash
-cargo build --release --no-default-features
 ```
 
 The optimized executable will be generated at `target/release/drop-bridge.exe` (or `target/release/drop-bridge` on Linux).
@@ -223,5 +215,3 @@ Drop Bridge is licensed under either of:
 * MIT license ([LICENSE-MIT](LICENSE-MIT) or http://opensource.org/licenses/MIT)
 
 at your option.
-
-> **Note on Quick Share (`--features quickshare`, enabled by default):** When built with the `quickshare` feature, Drop Bridge links `rqs_lib` (GPL-3.0). Building with `--no-default-features` excludes `rqs_lib` and produces an MIT / Apache-2.0 binary.
