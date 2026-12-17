@@ -65,6 +65,66 @@ impl Language {
             _ => Language::En,
         }
     }
+
+    pub fn from_windows_lang_id(lang_id: u16) -> Self {
+        match lang_id & 0x03FF {
+            0x0A => Language::Es,
+            0x04 => Language::Zh,
+            0x16 => Language::Pt,
+            0x0C => Language::Fr,
+            0x07 => Language::De,
+            0x10 => Language::It,
+            0x11 => Language::Ja,
+            _ => Language::En,
+        }
+    }
+
+    pub fn from_locale_str(locale: &str) -> Self {
+        let base = locale
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .split('@')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .replace('_', "-");
+        if base.is_empty() || base.eq_ignore_ascii_case("c") || base.eq_ignore_ascii_case("posix")
+        {
+            return Language::En;
+        }
+        let full = Self::from_code(&base);
+        if full != Language::En {
+            return full;
+        }
+        if let Some((prefix, _)) = base.split_once('-') {
+            return Self::from_code(prefix);
+        }
+        Language::En
+    }
+
+    pub fn detect_system() -> Self {
+        #[cfg(windows)]
+        {
+            let lang_id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+            Self::from_windows_lang_id(lang_id)
+        }
+        #[cfg(not(windows))]
+        {
+            for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+                if let Ok(val) = std::env::var(var) {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty()
+                        && !trimmed.eq_ignore_ascii_case("c")
+                        && !trimmed.eq_ignore_ascii_case("posix")
+                    {
+                        return Self::from_locale_str(trimmed);
+                    }
+                }
+            }
+            Language::En
+        }
+    }
 }
 
 pub struct Translations {
@@ -965,6 +1025,29 @@ mod tests {
             assert!(!tr.setup_web_refresh_btn.is_empty());
             assert!(!tr.notif_files_shared_fmt.is_empty());
         }
+    }
+
+    #[test]
+    fn test_from_windows_lang_id_and_locale_str() {
+        assert_eq!(Language::from_windows_lang_id(0x0C0A), Language::Es);
+        assert_eq!(Language::from_windows_lang_id(0x0804), Language::Zh);
+        assert_eq!(Language::from_windows_lang_id(0x0416), Language::Pt);
+        assert_eq!(Language::from_windows_lang_id(0x040C), Language::Fr);
+        assert_eq!(Language::from_windows_lang_id(0x0407), Language::De);
+        assert_eq!(Language::from_windows_lang_id(0x0410), Language::It);
+        assert_eq!(Language::from_windows_lang_id(0x0411), Language::Ja);
+        assert_eq!(Language::from_windows_lang_id(0x0409), Language::En);
+        assert_eq!(Language::from_windows_lang_id(0x0000), Language::En);
+
+        assert_eq!(Language::from_locale_str("es_ES.UTF-8"), Language::Es);
+        assert_eq!(Language::from_locale_str("pt_BR.UTF-8"), Language::Pt);
+        assert_eq!(Language::from_locale_str("zh_CN.UTF-8"), Language::Zh);
+        assert_eq!(Language::from_locale_str("fr_FR@euro"), Language::Fr);
+        assert_eq!(Language::from_locale_str("de_DE"), Language::De);
+        assert_eq!(Language::from_locale_str("it_IT.UTF-8"), Language::It);
+        assert_eq!(Language::from_locale_str("ja_JP.UTF-8"), Language::Ja);
+        assert_eq!(Language::from_locale_str("C.UTF-8"), Language::En);
+        assert_eq!(Language::from_locale_str("POSIX"), Language::En);
     }
 
     #[test]

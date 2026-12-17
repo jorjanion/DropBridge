@@ -317,9 +317,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let config_arc = state.config.clone();
 
-    // Sync autostart command if enabled (ensures --minimized flag is present)
-    if AutostartManager::is_enabled() {
-        let _ = AutostartManager::set_enabled(true);
+    // Sync autostart command if enabled (ensures --minimized flag and current path are registered)
+    if config.autostart {
+        if let Err(e) = AutostartManager::set_enabled(true) {
+            warn!("Failed to sync autostart entry: {}", e);
+        }
     }
 
     // Start Native UI Window thread (starts visible unless launched with --tray / --minimized)
