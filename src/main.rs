@@ -324,15 +324,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
 
+    // Set up System Tray command channel before starting UI thread
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<TrayCommand>();
+
     // Start Native UI Window thread (starts visible unless launched with --tray / --minimized)
     win_ui::start_ui_thread(
         config_arc.clone(),
         state.pairing.clone(),
+        state.shared_files.clone(),
+        cmd_tx.clone(),
         cli_args.start_in_tray,
     );
 
-    // Set up System Tray & command channel
-    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<TrayCommand>();
+    // Set up System Tray
     let _tray_thread = TrayManager::spawn_tray(config_arc.clone(), cmd_tx);
 
     // Periodically refresh pairing state when the active pairing token expires
@@ -406,12 +410,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             .notif_files_shared_fmt
                             .replacen("{}", &added.len().to_string(), 1);
                         NotificationManager::notify_message(strings.ui_title, &msg);
+                        win_ui::repaint();
                         win_ui::show_window();
                     }
                 });
             }
             TrayCommand::ClearSharedFiles => {
                 state.shared_files.clear();
+                win_ui::repaint();
                 info!("Cleared shared files list");
             }
             TrayCommand::OpenDownloads => {

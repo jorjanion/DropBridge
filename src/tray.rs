@@ -282,6 +282,8 @@ fn run_tray_loop(
                     let mut conf = write_config(&config);
                     conf.autostart = new_state;
                     let _ = conf.save();
+                    drop(conf);
+                    win_ui::update_language();
                 }
             } else if event.id == notif_id {
                 let mut conf = write_config(&config);

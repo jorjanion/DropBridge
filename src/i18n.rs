@@ -155,6 +155,7 @@ pub struct Translations {
     pub ui_scan_tip: &'static str,
     pub ui_footer_hint: &'static str,
     pub ui_btn_downloads: &'static str,
+    pub ui_btn_send_files: &'static str,
     pub ui_btn_token: &'static str,
     pub ui_btn_browser: &'static str,
     pub ui_btn_minimize: &'static str,
@@ -245,6 +246,7 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     ui_scan_tip: "Scan with your phone camera:",
     ui_footer_hint: "Works with iOS Shortcuts and any web browser.",
     ui_btn_downloads: "Open Downloads",
+    ui_btn_send_files: "Send Files...",
     ui_btn_token: "Copy Token",
     ui_btn_browser: "Open in Browser",
     ui_btn_minimize: "Minimize to Tray",
@@ -332,6 +334,7 @@ pub const ES_TRANSLATIONS: Translations = Translations {
     ui_scan_tip: "Escanea con la cámara de tu móvil:",
     ui_footer_hint: "Compatible con Atajos de iOS y cualquier navegador web.",
     ui_btn_downloads: "Abrir Descargas",
+    ui_btn_send_files: "Enviar Archivos...",
     ui_btn_token: "Copiar Token",
     ui_btn_browser: "Abrir en Navegador",
     ui_btn_minimize: "Minimizar a la Bandeja",
@@ -419,6 +422,7 @@ pub const ZH_TRANSLATIONS: Translations = Translations {
     ui_scan_tip: "使用手机相机扫描:",
     ui_footer_hint: "支持 iOS 快捷指令和任意网页浏览器。",
     ui_btn_downloads: "打开下载文件夹",
+    ui_btn_send_files: "发送文件...",
     ui_btn_token: "复制令牌",
     ui_btn_browser: "在浏览器中打开",
     ui_btn_minimize: "最小化到托盘",
@@ -506,6 +510,7 @@ pub const PT_TRANSLATIONS: Translations = Translations {
     ui_scan_tip: "Escaneie com a câmera do celular:",
     ui_footer_hint: "Compatível com Atalhos iOS e qualquer navegador web.",
     ui_btn_downloads: "Abrir Downloads",
+    ui_btn_send_files: "Enviar Arquivos...",
     ui_btn_token: "Copiar Token",
     ui_btn_browser: "Abrir no Navegador",
     ui_btn_minimize: "Minimizar para a Bandeja",
@@ -593,6 +598,7 @@ pub const FR_TRANSLATIONS: Translations = Translations {
     ui_scan_tip: "Scannez avec la caméra du téléphone :",
     ui_footer_hint: "Compatible raccourcis iOS et tout navigateur web.",
     ui_btn_downloads: "Ouvrir les Téléchargements",
+    ui_btn_send_files: "Envoyer des Fichiers...",
     ui_btn_token: "Copier le Jeton",
     ui_btn_browser: "Ouvrir dans le Navigateur",
     ui_btn_minimize: "Réduire dans la Barre des Tâches",
@@ -680,6 +686,7 @@ pub const DE_TRANSLATIONS: Translations = Translations {
     ui_scan_tip: "Mit der Handykamera scannen:",
     ui_footer_hint: "Für iOS-Kurzbefehl und jeden Webbrowser.",
     ui_btn_downloads: "Downloads öffnen",
+    ui_btn_send_files: "Dateien senden...",
     ui_btn_token: "Token kopieren",
     ui_btn_browser: "Im Browser öffnen",
     ui_btn_minimize: "In den Infobereich minimieren",
@@ -767,6 +774,7 @@ pub const IT_TRANSLATIONS: Translations = Translations {
     ui_scan_tip: "Scansiona con la fotocamera del telefono:",
     ui_footer_hint: "Compatibile con Comandi iOS e qualsiasi browser web.",
     ui_btn_downloads: "Apri Download",
+    ui_btn_send_files: "Invia File...",
     ui_btn_token: "Copia Token",
     ui_btn_browser: "Apri nel Browser",
     ui_btn_minimize: "Riduci nella Barra delle Applicazioni",
@@ -854,6 +862,7 @@ pub const JA_TRANSLATIONS: Translations = Translations {
     ui_scan_tip: "スマホのカメラでスキャン:",
     ui_footer_hint: "iOSショートカットとあらゆるWebブラウザに対応。",
     ui_btn_downloads: "ダウンロードを開く",
+    ui_btn_send_files: "ファイルを送信...",
     ui_btn_token: "トークンをコピー",
     ui_btn_browser: "ブラウザで開く",
     ui_btn_minimize: "トレイに最小化",
@@ -986,6 +995,7 @@ mod tests {
             assert!(!tr.tray_regenerate_token.is_empty());
             assert!(!tr.token_regenerated.is_empty());
             assert!(!tr.ui_btn_regenerate_token.is_empty());
+            assert!(!tr.ui_btn_send_files.is_empty());
             assert!(!tr.ui_title.is_empty());
             assert!(!tr.notif_file_received_title.is_empty());
             assert!(!tr.update_offline.is_empty());

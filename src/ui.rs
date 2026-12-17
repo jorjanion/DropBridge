@@ -1,14 +1,17 @@
 #[cfg(windows)]
 pub mod win_ui {
     use crate::auth::PairingManager;
-    use crate::clipboard::ClipboardManager;
-    use crate::config::{SharedConfig, read_config, write_config};
+    use crate::autostart::AutostartManager;
+    use crate::config::{AppConfig, SharedConfig, read_config, write_config};
     use crate::notification::NotificationManager;
     use crate::qr::QrManager;
+    use crate::server::routes_share::ShareStore;
+    use crate::tray::TrayCommand;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::sync::atomic::{AtomicPtr, Ordering};
     use std::sync::{Arc, OnceLock};
+    use tokio::sync::mpsc::UnboundedSender;
     use tracing::error;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
@@ -39,29 +42,44 @@ pub mod win_ui {
     static WINDOW_HWND: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 
     const BTN_OPEN_DOWNLOADS: usize = 101;
-    const BTN_COPY_TOKEN: usize = 102;
+    const BTN_SEND_FILES: usize = 102;
     const BTN_OPEN_BROWSER: usize = 103;
     const BTN_MINIMIZE: usize = 104;
-    const BTN_REGENERATE_TOKEN: usize = 105;
+    const BTN_TOGGLE_AUTOSTART: usize = 105;
 
     struct UiState {
         config: SharedConfig,
         pairing: Arc<PairingManager>,
+        shared_files: Arc<ShareStore>,
+        cmd_tx: UnboundedSender<TrayCommand>,
         qr_rgba: std::sync::RwLock<Vec<u8>>,
         qr_size: std::sync::RwLock<u32>,
         pairing_url: std::sync::RwLock<String>,
-        local_ip_str: std::sync::RwLock<String>,
+        connection_label: std::sync::RwLock<String>,
     }
 
     static GLOBAL_STATE: OnceLock<UiState> = OnceLock::new();
 
+    fn detect_connection_label() -> String {
+        let endpoints = AppConfig::get_available_endpoints();
+        let has_lan = endpoints.iter().any(|e| e.is_lan);
+        let has_ts = endpoints.iter().any(|e| e.is_tailscale);
+        match (has_lan, has_ts) {
+            (true, true) => "Wi-Fi + Tailscale".to_string(),
+            (false, true) => "Tailscale".to_string(),
+            _ => "Wi-Fi / LAN".to_string(),
+        }
+    }
+
     pub fn start_ui_thread(
         config: SharedConfig,
         pairing: Arc<PairingManager>,
+        shared_files: Arc<ShareStore>,
+        cmd_tx: UnboundedSender<TrayCommand>,
         start_minimized: bool,
     ) {
         std::thread::spawn(move || {
-            if let Err(e) = run_ui_window(config, pairing, start_minimized) {
+            if let Err(e) = run_ui_window(config, pairing, shared_files, cmd_tx, start_minimized) {
                 error!("UI Window error: {}", e);
             }
         });
@@ -89,6 +107,9 @@ pub mod win_ui {
             let pair_token = state.pairing.current_token();
             let pairing_url = QrManager::pairing_url(&primary_host, port, &pair_token);
 
+            let conn_label = detect_connection_label();
+            *state.connection_label.write().unwrap_or_else(|e| e.into_inner()) = conn_label;
+
             let current_url = state
                 .pairing_url
                 .read()
@@ -104,7 +125,6 @@ pub mod win_ui {
                 *state.qr_size.write().unwrap_or_else(|e| e.into_inner()) = qr_image.width();
                 *state.qr_rgba.write().unwrap_or_else(|e| e.into_inner()) = qr_image.into_raw();
                 *state.pairing_url.write().unwrap_or_else(|e| e.into_inner()) = pairing_url;
-                *state.local_ip_str.write().unwrap_or_else(|e| e.into_inner()) = primary_host;
 
                 let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
                 if !hwnd.is_null() {
@@ -122,6 +142,15 @@ pub mod win_ui {
         if !hwnd.is_null() {
             unsafe {
                 PostMessageW(hwnd, WM_APP_SHOW_WINDOW, 0, 0);
+            }
+        }
+    }
+
+    pub fn repaint() {
+        let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
+        if !hwnd.is_null() {
+            unsafe {
+                PostMessageW(hwnd, WM_APP_REFRESH_PAINT, 0, 0);
             }
         }
     }
@@ -171,11 +200,17 @@ pub mod win_ui {
                 }
             };
 
+            let autostart_label = if AutostartManager::is_enabled() {
+                format!("✓ {}", strings.tray_autostart)
+            } else {
+                format!("○ {}", strings.tray_autostart)
+            };
+
             set_btn(BTN_OPEN_DOWNLOADS, strings.ui_btn_downloads);
-            set_btn(BTN_COPY_TOKEN, strings.ui_btn_token);
+            set_btn(BTN_SEND_FILES, strings.ui_btn_send_files);
             set_btn(BTN_OPEN_BROWSER, strings.ui_btn_browser);
             set_btn(BTN_MINIMIZE, strings.ui_btn_minimize);
-            set_btn(BTN_REGENERATE_TOKEN, strings.ui_btn_regenerate_token);
+            set_btn(BTN_TOGGLE_AUTOSTART, &autostart_label);
 
             unsafe {
                 InvalidateRect(hwnd, std::ptr::null(), 1);
@@ -186,6 +221,8 @@ pub mod win_ui {
     fn run_ui_window(
         config: SharedConfig,
         pairing: Arc<PairingManager>,
+        shared_files: Arc<ShareStore>,
+        cmd_tx: UnboundedSender<TrayCommand>,
         start_minimized: bool,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let (local_ip_str, port) = {
@@ -194,6 +231,7 @@ pub mod win_ui {
         };
         let pair_token = pairing.current_token();
         let pairing_url = QrManager::pairing_url(&local_ip_str, port, &pair_token);
+        let conn_label = detect_connection_label();
 
         // Generate QR code bitmap
         let qr_code = qrcode::QrCode::new(pairing_url.as_bytes())
@@ -208,10 +246,12 @@ pub mod win_ui {
         let _ = GLOBAL_STATE.set(UiState {
             config,
             pairing,
+            shared_files,
+            cmd_tx,
             qr_rgba: std::sync::RwLock::new(qr_rgba),
             qr_size: std::sync::RwLock::new(qr_size),
             pairing_url: std::sync::RwLock::new(pairing_url),
-            local_ip_str: std::sync::RwLock::new(local_ip_str),
+            connection_label: std::sync::RwLock::new(conn_label),
         });
 
         let class_name: Vec<u16> = OsStr::new(UI_WINDOW_CLASS)
@@ -432,22 +472,22 @@ pub mod win_ui {
                     );
                     SendMessageW(btn1, WM_SETFONT, font as WPARAM, 1);
 
-                    // Button 2: Copy Token
-                    let txt_token = OsStr::new(strings.ui_btn_token)
+                    // Button 2: Send Files to Phone
+                    let txt_send = OsStr::new(strings.ui_btn_send_files)
                         .encode_wide()
                         .chain(std::iter::once(0))
                         .collect::<Vec<_>>();
                     let btn2 = CreateWindowExW(
                         0,
                         btn_class.as_ptr(),
-                        txt_token.as_ptr(),
+                        txt_send.as_ptr(),
                         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
                         240,
                         470,
                         180,
                         38,
                         hwnd,
-                        BTN_COPY_TOKEN as HMENU,
+                        BTN_SEND_FILES as HMENU,
                         h_instance,
                         std::ptr::null_mut(),
                     );
@@ -495,22 +535,27 @@ pub mod win_ui {
                     );
                     SendMessageW(btn4, WM_SETFONT, font as WPARAM, 1);
 
-                    // Button 5: Regenerate Token
-                    let txt_regen = OsStr::new(strings.ui_btn_regenerate_token)
+                    // Button 5: Toggle Start with Windows
+                    let autostart_label = if AutostartManager::is_enabled() {
+                        format!("✓ {}", strings.tray_autostart)
+                    } else {
+                        format!("○ {}", strings.tray_autostart)
+                    };
+                    let txt_autostart = OsStr::new(&autostart_label)
                         .encode_wide()
                         .chain(std::iter::once(0))
                         .collect::<Vec<_>>();
                     let btn5 = CreateWindowExW(
                         0,
                         btn_class.as_ptr(),
-                        txt_regen.as_ptr(),
+                        txt_autostart.as_ptr(),
                         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
                         40,
                         570,
                         380,
                         36,
                         hwnd,
-                        BTN_REGENERATE_TOKEN as HMENU,
+                        BTN_TOGGLE_AUTOSTART as HMENU,
                         h_instance,
                         std::ptr::null_mut(),
                     );
@@ -527,17 +572,8 @@ pub mod win_ui {
                                 let dir = read_config(&state.config).download_dir.clone();
                                 NotificationManager::open_directory(&dir);
                             }
-                            BTN_COPY_TOKEN => {
-                                let (tok, lang) = {
-                                    let conf = read_config(&state.config);
-                                    (conf.token.clone(), conf.language)
-                                };
-                                let _ = ClipboardManager::set_text(&tok);
-                                let strings = crate::i18n::t(lang);
-                                NotificationManager::notify_message(
-                                    strings.ui_title,
-                                    strings.token_copied,
-                                );
+                            BTN_SEND_FILES => {
+                                let _ = state.cmd_tx.send(TrayCommand::ShareFiles);
                             }
                             BTN_OPEN_BROWSER => {
                                 refresh_pairing_state();
@@ -553,20 +589,18 @@ pub mod win_ui {
                             BTN_MINIMIZE => {
                                 ShowWindow(hwnd, SW_HIDE);
                             }
-                            BTN_REGENERATE_TOKEN => {
-                                let lang = {
-                                    let mut conf = write_config(&state.config);
-                                    conf.revoke_all_tokens();
-                                    let _ = conf.save();
-                                    conf.language
-                                };
-                                state.pairing.rotate();
-                                refresh_pairing_state();
-                                let strings = crate::i18n::t(lang);
-                                NotificationManager::notify_message(
-                                    strings.ui_title,
-                                    strings.token_regenerated,
-                                );
+                            BTN_TOGGLE_AUTOSTART => {
+                                let new_state = !AutostartManager::is_enabled();
+                                if let Err(e) = AutostartManager::set_enabled(new_state) {
+                                    error!("Failed to toggle autostart from UI: {}", e);
+                                } else {
+                                    {
+                                        let mut conf = write_config(&state.config);
+                                        conf.autostart = new_state;
+                                        let _ = conf.save();
+                                    }
+                                    apply_language_to_controls(hwnd);
+                                }
                             }
                             _ => {}
                         }
@@ -611,9 +645,12 @@ pub mod win_ui {
                     );
                     let old_font = SelectObject(hdc, font_title as _);
 
-                    let lang = GLOBAL_STATE
+                    let (lang, device_name) = GLOBAL_STATE
                         .get()
-                        .map(|s| read_config(&s.config).language)
+                        .map(|s| {
+                            let c = read_config(&s.config);
+                            (c.language, c.device_name.clone())
+                        })
                         .unwrap_or_default();
                     let strings = crate::i18n::t(lang);
 
@@ -648,14 +685,15 @@ pub mod win_ui {
                     SelectObject(hdc, font_sub as _);
 
                     SetTextColor(hdc, 0x0081b910); // Emerald Green in BGR
-                    let status_text = OsStr::new(strings.ui_status_online)
+                    let status_line = format!("{}  ·  {}", strings.ui_status_online, device_name);
+                    let status_text = OsStr::new(&status_line)
                         .encode_wide()
                         .collect::<Vec<_>>();
                     TextOutW(hdc, 40, 60, status_text.as_ptr(), status_text.len() as i32);
 
                     if let Some(state) = GLOBAL_STATE.get() {
-                        let local_ip = state
-                            .local_ip_str
+                        let conn_label = state
+                            .connection_label
                             .read()
                             .unwrap_or_else(|e| e.into_inner())
                             .clone();
@@ -665,16 +703,9 @@ pub mod win_ui {
                             .unwrap_or_else(|e| e.into_inner())
                             .clone();
                         let qr_size = *state.qr_size.read().unwrap_or_else(|e| e.into_inner());
-                        let port = read_config(&state.config).port;
 
                         SetTextColor(hdc, 0x00b8a394); // Muted grey in BGR (#94a3b8)
-                        let badge = if local_ip.starts_with("100.") || local_ip.contains(".ts.net") {
-                            " (Tailscale)"
-                        } else {
-                            ""
-                        };
-                        let info_text = format!("{} {}:{}{}", strings.ui_host_prefix, local_ip, port, badge);
-                        let info_wide = OsStr::new(&info_text).encode_wide().collect::<Vec<_>>();
+                        let info_wide = OsStr::new(&conn_label).encode_wide().collect::<Vec<_>>();
                         TextOutW(hdc, 40, 84, info_wide.as_ptr(), info_wide.len() as i32);
 
                         let scan_tip = OsStr::new(strings.ui_scan_tip)
@@ -731,11 +762,22 @@ pub mod win_ui {
                         );
                     }
 
-                    // Version badge directly under QR code container
-                    let ver_text = format!("v{}", env!("CARGO_PKG_VERSION"));
-                    let ver_wide = OsStr::new(&ver_text).encode_wide().collect::<Vec<_>>();
+                    // Shared files status or version badge directly under QR code container
+                    let shared_count = GLOBAL_STATE
+                        .get()
+                        .map(|s| s.shared_files.list_files().len())
+                        .unwrap_or(0);
+                    let badge_text = if shared_count > 0 {
+                        strings
+                            .notif_files_shared_fmt
+                            .replacen("{}", &shared_count.to_string(), 1)
+                    } else {
+                        format!("v{}", env!("CARGO_PKG_VERSION"))
+                    };
+                    let badge_wide = OsStr::new(&badge_text).encode_wide().collect::<Vec<_>>();
                     SetTextColor(hdc, 0x0081b910); // Emerald Green
-                    TextOutW(hdc, (rect.right - 40) / 2, 415, ver_wide.as_ptr(), ver_wide.len() as i32);
+                    let badge_x = if shared_count > 0 { 40 } else { (rect.right - 40) / 2 };
+                    TextOutW(hdc, badge_x, 415, badge_wide.as_ptr(), badge_wide.len() as i32);
 
                     // Instructions footer
                     let hint = OsStr::new(strings.ui_footer_hint)
@@ -801,20 +843,25 @@ pub mod win_ui {
 #[cfg(target_os = "linux")]
 pub mod win_ui {
     use crate::auth::PairingManager;
-    use crate::clipboard::ClipboardManager;
-    use crate::config::{SharedConfig, read_config, write_config};
+    use crate::autostart::AutostartManager;
+    use crate::config::{AppConfig, SharedConfig, read_config, write_config};
     use crate::notification::NotificationManager;
     use crate::qr::QrManager;
+    use crate::server::routes_share::ShareStore;
+    use crate::tray::TrayCommand;
     use gtk::gdk_pixbuf::PixbufLoader;
     use gtk::gdk_pixbuf::prelude::*;
     use gtk::prelude::*;
     use std::cell::RefCell;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, OnceLock};
+    use tokio::sync::mpsc::UnboundedSender;
     use tracing::error;
 
     static CONFIG_STATE: OnceLock<SharedConfig> = OnceLock::new();
     static PAIRING_STATE: OnceLock<Arc<PairingManager>> = OnceLock::new();
+    static SHARED_FILES_STATE: OnceLock<Arc<ShareStore>> = OnceLock::new();
+    static CMD_TX_STATE: OnceLock<UnboundedSender<TrayCommand>> = OnceLock::new();
     static START_MINIMIZED: AtomicBool = AtomicBool::new(false);
 
     const LINUX_CSS: &str = r#"
@@ -873,10 +920,10 @@ pub mod win_ui {
         url_label: gtk::Label,
         footer_label: gtk::Label,
         btn_downloads: gtk::Button,
-        btn_token: gtk::Button,
+        btn_send_files: gtk::Button,
         btn_browser: gtk::Button,
         btn_minimize: gtk::Button,
-        btn_regenerate: gtk::Button,
+        btn_autostart: gtk::Button,
         last_pairing_url: String,
     }
 
@@ -970,10 +1017,10 @@ pub mod win_ui {
         row1.set_margin_top(8);
         let btn_downloads = gtk::Button::with_label("");
         btn_downloads.style_context().add_class("dropbridge-btn");
-        let btn_token = gtk::Button::with_label("");
-        btn_token.style_context().add_class("dropbridge-btn");
+        let btn_send_files = gtk::Button::with_label("");
+        btn_send_files.style_context().add_class("dropbridge-btn");
         row1.pack_start(&btn_downloads, true, true, 0);
-        row1.pack_start(&btn_token, true, true, 0);
+        row1.pack_start(&btn_send_files, true, true, 0);
 
         let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         row2.set_homogeneous(true);
@@ -984,8 +1031,8 @@ pub mod win_ui {
         row2.pack_start(&btn_browser, true, true, 0);
         row2.pack_start(&btn_minimize, true, true, 0);
 
-        let btn_regenerate = gtk::Button::with_label("");
-        btn_regenerate.style_context().add_class("dropbridge-btn");
+        let btn_autostart = gtk::Button::with_label("");
+        btn_autostart.style_context().add_class("dropbridge-btn");
 
         let footer_label = gtk::Label::new(None);
         footer_label.set_halign(gtk::Align::Center);
@@ -1000,7 +1047,7 @@ pub mod win_ui {
         root.pack_start(&url_label, false, false, 0);
         root.pack_start(&row1, false, false, 0);
         root.pack_start(&row2, false, false, 0);
-        root.pack_start(&btn_regenerate, false, false, 0);
+        root.pack_start(&btn_autostart, false, false, 0);
         root.pack_start(&footer_label, false, false, 0);
 
         window.add(&root);
@@ -1012,15 +1059,9 @@ pub mod win_ui {
             }
         });
 
-        btn_token.connect_clicked(|_| {
-            if let Some(cfg) = CONFIG_STATE.get() {
-                let conf = read_config(cfg);
-                if let Err(e) = ClipboardManager::set_text(&conf.token) {
-                    error!("Failed to copy token: {}", e);
-                } else {
-                    let strings = crate::i18n::t(conf.language);
-                    NotificationManager::notify_message(strings.ui_title, strings.token_copied);
-                }
+        btn_send_files.connect_clicked(|_| {
+            if let Some(tx) = CMD_TX_STATE.get() {
+                let _ = tx.send(TrayCommand::ShareFiles);
             }
         });
 
@@ -1043,18 +1084,19 @@ pub mod win_ui {
             }
         });
 
-        btn_regenerate.connect_clicked(|_| {
-            if let (Some(cfg), Some(pairing)) = (CONFIG_STATE.get(), PAIRING_STATE.get()) {
-                let lang = {
-                    let mut conf = write_config(cfg);
-                    conf.revoke_all_tokens();
-                    let _ = conf.save();
-                    conf.language
-                };
-                pairing.rotate();
-                refresh_pairing_state();
-                let strings = crate::i18n::t(lang);
-                NotificationManager::notify_message(strings.ui_title, strings.token_regenerated);
+        btn_autostart.connect_clicked(|_| {
+            if let Some(cfg) = CONFIG_STATE.get() {
+                let new_state = !AutostartManager::is_enabled();
+                if let Err(e) = AutostartManager::set_enabled(new_state) {
+                    error!("Failed to toggle autostart from UI: {}", e);
+                } else {
+                    {
+                        let mut conf = write_config(cfg);
+                        conf.autostart = new_state;
+                        let _ = conf.save();
+                    }
+                    update_language();
+                }
             }
         });
 
@@ -1068,10 +1110,10 @@ pub mod win_ui {
             url_label,
             footer_label,
             btn_downloads,
-            btn_token,
+            btn_send_files,
             btn_browser,
             btn_minimize,
-            btn_regenerate,
+            btn_autostart,
             last_pairing_url: String::new(),
         }
     }
@@ -1080,12 +1122,13 @@ pub mod win_ui {
         let (Some(cfg), Some(pairing)) = (CONFIG_STATE.get(), PAIRING_STATE.get()) else {
             return;
         };
-        let (strings, primary_host, port) = {
+        let (strings, primary_host, port, device_name) = {
             let conf = read_config(cfg);
             (
                 crate::i18n::t(conf.language),
                 conf.resolve_primary_host(),
                 conf.port,
+                conf.device_name.clone(),
             )
         };
         let pair_token = pairing.current_token();
@@ -1094,24 +1137,45 @@ pub mod win_ui {
         ui.window.set_title(strings.ui_title);
         ui.title_label
             .set_text(&format!("{} v{}", strings.ui_title, env!("CARGO_PKG_VERSION")));
-        ui.status_label.set_text(strings.ui_status_online);
+        ui.status_label
+            .set_text(&format!("{}  ·  {}", strings.ui_status_online, device_name));
 
-        let badge = if primary_host.starts_with("100.") || primary_host.contains(".ts.net") {
-            " (Tailscale)"
-        } else {
-            ""
+        let endpoints = AppConfig::get_available_endpoints();
+        let has_lan = endpoints.iter().any(|e| e.is_lan);
+        let has_ts = endpoints.iter().any(|e| e.is_tailscale);
+        let conn_label = match (has_lan, has_ts) {
+            (true, true) => "Wi-Fi + Tailscale",
+            (false, true) => "Tailscale",
+            _ => "Wi-Fi / LAN",
         };
-        ui.host_label
-            .set_text(&format!("{} {}:{}{}", strings.ui_host_prefix, primary_host, port, badge));
+        ui.host_label.set_text(conn_label);
         ui.scan_tip_label.set_text(strings.ui_scan_tip);
-        ui.url_label.set_text(&pair_url);
+        let shared_count = SHARED_FILES_STATE
+            .get()
+            .map(|s| s.list_files().len())
+            .unwrap_or(0);
+        if shared_count > 0 {
+            ui.url_label.set_text(
+                &strings
+                    .notif_files_shared_fmt
+                    .replacen("{}", &shared_count.to_string(), 1),
+            );
+        } else {
+            ui.url_label.set_text(&format!("v{}", env!("CARGO_PKG_VERSION")));
+        }
         ui.footer_label.set_text(strings.ui_footer_hint);
 
+        let autostart_label = if AutostartManager::is_enabled() {
+            format!("✓ {}", strings.tray_autostart)
+        } else {
+            format!("○ {}", strings.tray_autostart)
+        };
+
         ui.btn_downloads.set_label(strings.ui_btn_downloads);
-        ui.btn_token.set_label(strings.ui_btn_token);
+        ui.btn_send_files.set_label(strings.ui_btn_send_files);
         ui.btn_browser.set_label(strings.ui_btn_browser);
         ui.btn_minimize.set_label(strings.ui_btn_minimize);
-        ui.btn_regenerate.set_label(strings.ui_btn_regenerate_token);
+        ui.btn_autostart.set_label(&autostart_label);
 
         if force_qr || ui.last_pairing_url != pair_url {
             match QrManager::render_png(&pair_url, 240) {
@@ -1132,11 +1196,19 @@ pub mod win_ui {
     pub fn start_ui_thread(
         config: SharedConfig,
         pairing: Arc<PairingManager>,
+        shared_files: Arc<ShareStore>,
+        cmd_tx: UnboundedSender<TrayCommand>,
         start_minimized: bool,
     ) {
         START_MINIMIZED.store(start_minimized, Ordering::SeqCst);
         let _ = CONFIG_STATE.set(config);
         let _ = PAIRING_STATE.set(pairing);
+        let _ = SHARED_FILES_STATE.set(shared_files);
+        let _ = CMD_TX_STATE.set(cmd_tx);
+    }
+
+    pub fn repaint() {
+        update_language();
     }
 
     pub fn show_if_not_minimized() {
@@ -1179,6 +1251,15 @@ pub mod win_ui {
         });
     }
 
+    pub fn repaint() {
+        let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
+        if !hwnd.is_null() {
+            unsafe {
+                PostMessageW(hwnd, WM_APP_REFRESH_PAINT, 0, 0);
+            }
+        }
+    }
+
     pub fn update_language() {
         run_on_gtk_thread(|| {
             GTK_UI.with(|cell| {
@@ -1204,17 +1285,23 @@ pub mod win_ui {
 pub mod win_ui {
     use crate::auth::PairingManager;
     use crate::config::SharedConfig;
+    use crate::server::routes_share::ShareStore;
+    use crate::tray::TrayCommand;
     use std::sync::Arc;
+    use tokio::sync::mpsc::UnboundedSender;
 
     pub fn start_ui_thread(
         _config: SharedConfig,
         _pairing: Arc<PairingManager>,
+        _shared_files: Arc<ShareStore>,
+        _cmd_tx: UnboundedSender<TrayCommand>,
         _start_minimized: bool,
     ) {}
     pub fn focus_existing_instance() {}
     pub fn show_window() {}
     pub fn hide_window() {}
     pub fn close_window() {}
+    pub fn repaint() {}
     pub fn update_language() {}
     pub fn refresh_pairing_state() {}
 }
