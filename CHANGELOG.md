@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-18
+
+### Fixed
+* Eliminated the silent crash every ~10 minutes caused by calling `tokio::sync::RwLock::blocking_read()` from Tokio worker threads during automatic QR/pairing refresh; migrated `AppConfig` to `std::sync::RwLock` (`SharedConfig`) across the codebase.
+* Hardened Windows UI thread safety by dispatching window actions (`show`, `hide`, `close`, `repaint`, `update_language`) via `PostMessageW` (`WM_APP`), handled broadcast lag in the event consumer, switched the tray command channel to unbounded, removed `panic = "abort"` from release builds, and added lightweight file logging (`dropbridge.log`) plus a panic hook.
+* Added a Windows single-instance named mutex guard so launching the executable again focuses the existing window instead of failing on port bind, and added HTTP status and non-empty payload checks in the auto-updater before replacing executables.
+
+### Added
+* Automatic system language detection on first launch (`GetUserDefaultUILanguage` on Windows and locale environment variables on Linux/macOS).
+* Autostart enabled by default for new installations, plus a direct **Start with Windows** toggle button in the desktop window.
+* Automatic dual binding for both local LAN and Tailscale (`100.64.0.0/10`) in `Auto (LAN + Tailscale)` mode, with live interface reconciliation every 15 seconds so connecting or disconnecting Wi-Fi or Tailscale updates listeners without interrupting active transfers.
+* Local mDNS peer discovery (`GET /api/v1/peers`) and a **Nearby Computers** section in the `/setup` web portal for one-click switching between Drop Bridge PCs on the same network.
+
+### Changed
+* Redesigned the desktop window for non-technical users: replaced raw IP/port and token actions with device name, friendly network status, **Send Files...**, and **Start with Windows**, while keeping advanced token options tucked inside the tray Settings menu.
+* Simplified the top-level system tray menu and updated `/setup` so already-paired iPhones open directly in the bidirectional Web Transfer tab on return visits.
+* Trimmed unused Cargo dependency features (`tower-http` `cors`, `reqwest` `stream`), moved `tower` to `[dev-dependencies]`, and capped Tokio worker threads to 2.
+
+### Removed
+* Removed the native Android Quick Share backend (`crates/rqs_lib`, `crates/sys_metrics`, `src/quickshare`, `protoc` build requirement, port `53318`, and related UI/config/firewall entries), returning Drop Bridge to a lightweight, pure MIT / Apache-2.0 binary (existing `config.json` files remain backwards-compatible).
+* Removed the obsolete shortcut generator script (`resources/shortcut/create_shortcut.py`) and `resources/shortcut/README.md`.
+
 ## [1.5.0] - 2026-12-09
 
 ### Added
