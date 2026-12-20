@@ -1251,15 +1251,6 @@ pub mod win_ui {
         });
     }
 
-    pub fn repaint() {
-        let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
-        if !hwnd.is_null() {
-            unsafe {
-                PostMessageW(hwnd, WM_APP_REFRESH_PAINT, 0, 0);
-            }
-        }
-    }
-
     pub fn update_language() {
         run_on_gtk_thread(|| {
             GTK_UI.with(|cell| {
