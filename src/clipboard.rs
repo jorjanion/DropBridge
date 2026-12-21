@@ -2,7 +2,26 @@ use arboard::{Clipboard, ImageData};
 use image::{DynamicImage, GenericImageView, ImageFormat};
 use std::borrow::Cow;
 use std::io::Cursor;
+use std::sync::{Mutex, OnceLock};
 use tracing::{error, info};
+
+static CLIPBOARD: OnceLock<Mutex<Option<Clipboard>>> = OnceLock::new();
+
+fn with_clipboard<T, F>(f: F) -> Result<T, String>
+where
+    F: FnOnce(&mut Clipboard) -> Result<T, String>,
+{
+    let mutex = CLIPBOARD.get_or_init(|| Mutex::new(None));
+    let mut guard = mutex
+        .lock()
+        .map_err(|e| format!("Clipboard mutex poisoned: {}", e))?;
+    if guard.is_none() {
+        let cb =
+            Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
+        *guard = Some(cb);
+    }
+    f(guard.as_mut().unwrap())
+}
 
 pub struct ClipboardManager;
 
@@ -16,24 +35,22 @@ pub struct ClipboardImageResult {
 impl ClipboardManager {
     /// Copies plain text or URL to the system clipboard
     pub fn set_text(text: &str) -> Result<(), String> {
-        let mut clipboard =
-            Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
-        clipboard
-            .set_text(text)
-            .map_err(|e| format!("Failed to set clipboard text: {}", e))?;
+        with_clipboard(|clipboard| {
+            clipboard
+                .set_text(text)
+                .map_err(|e| format!("Failed to set clipboard text: {}", e))
+        })?;
         info!("Set text in OS clipboard ({} chars)", text.len());
         Ok(())
     }
 
     /// Reads plain text or URL from the system clipboard
     pub fn get_text() -> Result<Option<String>, String> {
-        let mut clipboard =
-            Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
-        match clipboard.get_text() {
+        with_clipboard(|clipboard| match clipboard.get_text() {
             Ok(text) => Ok(Some(text)),
             Err(arboard::Error::ContentNotAvailable) => Ok(None),
             Err(e) => Err(format!("Failed to get clipboard text: {}", e)),
-        }
+        })
     }
 
     /// Sets an image in the system clipboard from raw PNG/JPEG/WEBP bytes or decoded RGBA
@@ -49,11 +66,11 @@ impl ClipboardManager {
             bytes: Cow::Owned(rgba.into_raw()),
         };
 
-        let mut clipboard =
-            Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
-        clipboard
-            .set_image(image_data)
-            .map_err(|e| format!("Failed to set clipboard image: {}", e))?;
+        with_clipboard(|clipboard| {
+            clipboard
+                .set_image(image_data)
+                .map_err(|e| format!("Failed to set clipboard image: {}", e))
+        })?;
 
         info!("Set image in OS clipboard ({}x{})", width, height);
         Ok(())
@@ -76,10 +93,17 @@ impl ClipboardManager {
 
     /// Reads an image from the system clipboard and converts it to PNG Base64
     pub fn get_image() -> Result<Option<ClipboardImageResult>, String> {
-        let mut clipboard =
-            Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
-        match clipboard.get_image() {
-            Ok(img_data) => {
+        let result = with_clipboard(|clipboard| match clipboard.get_image() {
+            Ok(img_data) => Ok(Some(img_data)),
+            Err(arboard::Error::ContentNotAvailable) => Ok(None),
+            Err(e) => {
+                error!("Error getting image from clipboard: {}", e);
+                Ok(None)
+            }
+        })?;
+
+        match result {
+            Some(img_data) => {
                 let rgba_image = image::RgbaImage::from_raw(
                     img_data.width as u32,
                     img_data.height as u32,
@@ -104,11 +128,7 @@ impl ClipboardManager {
                     png_base64: format!("data:image/png;base64,{}", b64),
                 }))
             }
-            Err(arboard::Error::ContentNotAvailable) => Ok(None),
-            Err(e) => {
-                error!("Error getting image from clipboard: {}", e);
-                Ok(None)
-            }
+            None => Ok(None),
         }
     }
 }
