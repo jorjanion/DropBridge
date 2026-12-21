@@ -45,6 +45,7 @@ pub struct AppState {
     pub config: SharedConfig,
     pub pairing: Arc<PairingManager>,
     pub pair_rate_limiter: Arc<AuthRateLimiter>,
+    pub api_rate_limiter: Arc<AuthRateLimiter>,
     pub shared_files: Arc<routes_share::ShareStore>,
     pub peers: PeerList,
     pub event_tx: broadcast::Sender<ServerEvent>,
@@ -72,6 +73,10 @@ impl AppState {
             config: Arc::new(RwLock::new(config)),
             pairing: Arc::new(pairing),
             pair_rate_limiter: Arc::new(AuthRateLimiter::new()),
+            api_rate_limiter: Arc::new(AuthRateLimiter::with_limits(
+                30,
+                std::time::Duration::from_secs(60),
+            )),
             shared_files: Arc::new(routes_share::ShareStore::new()),
             peers,
             event_tx: tx,
@@ -223,7 +228,11 @@ impl HttpServerManager {
 
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         let handle = tokio::spawn(async move {
-            let serve_fut = axum::serve(listener, router).with_graceful_shutdown(async move {
+            let serve_fut = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
                 while !*shutdown_rx.borrow_and_update() {
                     if shutdown_rx.changed().await.is_err() {
                         break;

@@ -1,9 +1,11 @@
 use crate::config::AppConfig;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_PAIRING_TTL: Duration = Duration::from_secs(10 * 60);
+pub const DEFAULT_MAX_TRACKED_IPS: usize = 1024;
 
 /// Constant-time string equality check to mitigate timing side-channel attacks.
 pub fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -128,11 +130,12 @@ impl PairingManager {
     }
 }
 
-/// Sliding-window in-memory rate limiter for failed pairing token redemptions.
+/// Sliding-window in-memory rate limiter for failed authentication attempts, scoped per client IP.
 pub struct AuthRateLimiter {
-    failures: Mutex<VecDeque<Instant>>,
+    failures: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
     max_failures: usize,
     window: Duration,
+    max_tracked_ips: usize,
 }
 
 impl Default for AuthRateLimiter {
@@ -147,14 +150,23 @@ impl AuthRateLimiter {
     }
 
     pub fn with_limits(max_failures: usize, window: Duration) -> Self {
+        Self::with_limits_and_cap(max_failures, window, DEFAULT_MAX_TRACKED_IPS)
+    }
+
+    pub fn with_limits_and_cap(
+        max_failures: usize,
+        window: Duration,
+        max_tracked_ips: usize,
+    ) -> Self {
         Self {
-            failures: Mutex::new(VecDeque::new()),
+            failures: Mutex::new(HashMap::new()),
             max_failures,
             window,
+            max_tracked_ips: max_tracked_ips.max(1),
         }
     }
 
-    fn prune_locked(failures: &mut VecDeque<Instant>, now: Instant, window: Duration) {
+    fn prune_queue(failures: &mut VecDeque<Instant>, now: Instant, window: Duration) {
         while let Some(&front) = failures.front() {
             if now.saturating_duration_since(front) >= window {
                 failures.pop_front();
@@ -164,20 +176,71 @@ impl AuthRateLimiter {
         }
     }
 
-    /// Returns true when the caller is below the failure threshold in the current window.
-    pub fn check_allowed(&self) -> bool {
-        let mut guard = self.failures.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        Self::prune_locked(&mut guard, now, self.window);
-        guard.len() < self.max_failures
+    fn prune_all_locked(
+        map: &mut HashMap<IpAddr, VecDeque<Instant>>,
+        now: Instant,
+        window: Duration,
+    ) {
+        map.retain(|_, queue| {
+            Self::prune_queue(queue, now, window);
+            !queue.is_empty()
+        });
     }
 
-    /// Records a failed attempt in the current window.
-    pub fn record_failure(&self) {
+    /// Returns true when the given client IP is below the failure threshold in the current window.
+    pub fn check_allowed_ip(&self, ip: IpAddr) -> bool {
         let mut guard = self.failures.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        Self::prune_locked(&mut guard, now, self.window);
-        guard.push_back(now);
+        let Some(queue) = guard.get_mut(&ip) else {
+            return true;
+        };
+        Self::prune_queue(queue, now, self.window);
+        if queue.is_empty() {
+            guard.remove(&ip);
+            return true;
+        }
+        queue.len() < self.max_failures
+    }
+
+    /// Records a failed attempt for the given client IP in the current window.
+    pub fn record_failure_ip(&self, ip: IpAddr) {
+        let mut guard = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+
+        if !guard.contains_key(&ip) && guard.len() >= self.max_tracked_ips {
+            Self::prune_all_locked(&mut guard, now, self.window);
+            while guard.len() >= self.max_tracked_ips {
+                let oldest_ip = guard
+                    .iter()
+                    .min_by_key(|(_, queue)| queue.back().copied())
+                    .map(|(k, _)| *k);
+                if let Some(evict_ip) = oldest_ip {
+                    guard.remove(&evict_ip);
+                } else {
+                    break;
+                }
+            }
+        }
+
+        let queue = guard.entry(ip).or_default();
+        Self::prune_queue(queue, now, self.window);
+        queue.push_back(now);
+    }
+
+    /// Returns true when localhost is below the failure threshold in the current window.
+    pub fn check_allowed(&self) -> bool {
+        self.check_allowed_ip(IpAddr::V4(Ipv4Addr::LOCALHOST))
+    }
+
+    /// Records a failed attempt for localhost in the current window.
+    pub fn record_failure(&self) {
+        self.record_failure_ip(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    }
+
+    #[cfg(test)]
+    fn tracked_ip_count(&self) -> usize {
+        let guard = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        guard.len()
     }
 }
 
@@ -257,5 +320,36 @@ mod tests {
 
         std::thread::sleep(Duration::from_millis(45));
         assert!(limiter.check_allowed());
+    }
+
+    #[test]
+    fn test_auth_rate_limiter_scopes_per_ip() {
+        let limiter = AuthRateLimiter::with_limits(2, Duration::from_secs(60));
+        let ip_a = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10));
+        let ip_b = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20));
+
+        assert!(limiter.check_allowed_ip(ip_a));
+        assert!(limiter.check_allowed_ip(ip_b));
+
+        limiter.record_failure_ip(ip_a);
+        limiter.record_failure_ip(ip_a);
+
+        assert!(!limiter.check_allowed_ip(ip_a));
+        assert!(limiter.check_allowed_ip(ip_b));
+    }
+
+    #[test]
+    fn test_auth_rate_limiter_caps_tracked_ips() {
+        let limiter = AuthRateLimiter::with_limits_and_cap(3, Duration::from_secs(60), 2);
+        let ip_1 = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        let ip_2 = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
+        let ip_3 = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 3));
+
+        limiter.record_failure_ip(ip_1);
+        limiter.record_failure_ip(ip_2);
+        assert_eq!(limiter.tracked_ip_count(), 2);
+
+        limiter.record_failure_ip(ip_3);
+        assert_eq!(limiter.tracked_ip_count(), 2);
     }
 }
