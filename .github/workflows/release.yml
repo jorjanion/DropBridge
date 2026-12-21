@@ -43,6 +43,9 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - name: Run tests
+        run: cargo test --target ${{ matrix.target }}
+
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
 
@@ -83,6 +86,13 @@ jobs:
         with:
           merge-multiple: true
           path: ./dist
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd ./dist
+          rm -f SHA256SUMS.txt
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

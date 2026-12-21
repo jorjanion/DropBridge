@@ -73,11 +73,17 @@ if [ -z "$APPIMAGETOOL" ]; then
         TOOLS_DIR="$ROOT_DIR/build/tools"
         mkdir -p "$TOOLS_DIR"
         TOOL_APPIMAGE="$TOOLS_DIR/appimagetool-x86_64.AppImage"
+        APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage"
         if [ ! -f "$TOOL_APPIMAGE" ]; then
-            curl -sSL -o "$TOOL_APPIMAGE" "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+            curl -sSL -o "$TOOL_APPIMAGE" "$APPIMAGETOOL_URL"
+            if [ -n "${APPIMAGETOOL_SHA256:-}" ]; then
+                echo "${APPIMAGETOOL_SHA256}  ${TOOL_APPIMAGE}" | sha256sum -c -
+            fi
             chmod +x "$TOOL_APPIMAGE"
             # Extract to bypass FUSE requirements in CI / Docker
             (cd "$TOOLS_DIR" && "$TOOL_APPIMAGE" --appimage-extract)
+        elif [ -n "${APPIMAGETOOL_SHA256:-}" ]; then
+            echo "${APPIMAGETOOL_SHA256}  ${TOOL_APPIMAGE}" | sha256sum -c -
         fi
         APPIMAGETOOL="$TOOLS_DIR/squashfs-root/AppRun"
     fi
