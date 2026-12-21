@@ -2,7 +2,32 @@ use arboard::{Clipboard, ImageData};
 use image::{DynamicImage, GenericImageView, ImageFormat};
 use std::borrow::Cow;
 use std::io::Cursor;
+use std::sync::{Mutex, OnceLock};
 use tracing::{error, info};
+
+static CLIPBOARD: OnceLock<Mutex<Option<Clipboard>>> = OnceLock::new();
+
+fn with_clipboard<T>(
+    f: impl FnOnce(&mut Clipboard) -> Result<T, arboard::Error>,
+) -> Result<Result<T, arboard::Error>, String> {
+    let mutex = CLIPBOARD.get_or_init(|| Mutex::new(None));
+    let mut guard = mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    if guard.is_none() {
+        let clipboard =
+            Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
+        *guard = Some(clipboard);
+    }
+
+    let clipboard = guard.as_mut().expect("clipboard initialized");
+    let result = f(clipboard);
+    if matches!(result, Err(ref e) if !matches!(e, arboard::Error::ContentNotAvailable)) {
+        *guard = None;
+    }
+    Ok(result)
+}
 
 pub struct ClipboardManager;
 
@@ -16,10 +41,7 @@ pub struct ClipboardImageResult {
 impl ClipboardManager {
     /// Copies plain text or URL to the system clipboard
     pub fn set_text(text: &str) -> Result<(), String> {
-        let mut clipboard =
-            Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
-        clipboard
-            .set_text(text)
+        with_clipboard(|clipboard| clipboard.set_text(text))?
             .map_err(|e| format!("Failed to set clipboard text: {}", e))?;
         info!("Set text in OS clipboard ({} chars)", text.len());
         Ok(())
@@ -27,9 +49,7 @@ impl ClipboardManager {
 
     /// Reads plain text or URL from the system clipboard
     pub fn get_text() -> Result<Option<String>, String> {
-        let mut clipboard =
-            Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
-        match clipboard.get_text() {
+        match with_clipboard(|clipboard| clipboard.get_text())? {
             Ok(text) => Ok(Some(text)),
             Err(arboard::Error::ContentNotAvailable) => Ok(None),
             Err(e) => Err(format!("Failed to get clipboard text: {}", e)),
@@ -49,10 +69,7 @@ impl ClipboardManager {
             bytes: Cow::Owned(rgba.into_raw()),
         };
 
-        let mut clipboard =
-            Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
-        clipboard
-            .set_image(image_data)
+        with_clipboard(|clipboard| clipboard.set_image(image_data))?
             .map_err(|e| format!("Failed to set clipboard image: {}", e))?;
 
         info!("Set image in OS clipboard ({}x{})", width, height);
@@ -76,39 +93,37 @@ impl ClipboardManager {
 
     /// Reads an image from the system clipboard and converts it to PNG Base64
     pub fn get_image() -> Result<Option<ClipboardImageResult>, String> {
-        let mut clipboard =
-            Clipboard::new().map_err(|e| format!("Failed to access clipboard: {}", e))?;
-        match clipboard.get_image() {
-            Ok(img_data) => {
-                let rgba_image = image::RgbaImage::from_raw(
-                    img_data.width as u32,
-                    img_data.height as u32,
-                    img_data.bytes.into_owned(),
-                )
-                .ok_or_else(|| "Failed to construct RGBA image from clipboard bytes".to_string())?;
-
-                let dynamic_img = DynamicImage::ImageRgba8(rgba_image);
-                let mut png_bytes = Vec::new();
-                let mut cursor = Cursor::new(&mut png_bytes);
-
-                dynamic_img
-                    .write_to(&mut cursor, ImageFormat::Png)
-                    .map_err(|e| format!("Failed to encode image to PNG: {}", e))?;
-
-                let b64 =
-                    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &png_bytes);
-
-                Ok(Some(ClipboardImageResult {
-                    width: img_data.width,
-                    height: img_data.height,
-                    png_base64: format!("data:image/png;base64,{}", b64),
-                }))
-            }
-            Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        let img_data = match with_clipboard(|clipboard| clipboard.get_image())? {
+            Ok(img_data) => img_data,
+            Err(arboard::Error::ContentNotAvailable) => return Ok(None),
             Err(e) => {
                 error!("Error getting image from clipboard: {}", e);
-                Ok(None)
+                return Ok(None);
             }
-        }
+        };
+
+        // Perform PNG encoding outside the clipboard mutex lock.
+        let rgba_image = image::RgbaImage::from_raw(
+            img_data.width as u32,
+            img_data.height as u32,
+            img_data.bytes.into_owned(),
+        )
+        .ok_or_else(|| "Failed to construct RGBA image from clipboard bytes".to_string())?;
+
+        let dynamic_img = DynamicImage::ImageRgba8(rgba_image);
+        let mut png_bytes = Vec::new();
+        let mut cursor = Cursor::new(&mut png_bytes);
+
+        dynamic_img
+            .write_to(&mut cursor, ImageFormat::Png)
+            .map_err(|e| format!("Failed to encode image to PNG: {}", e))?;
+
+        let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &png_bytes);
+
+        Ok(Some(ClipboardImageResult {
+            width: img_data.width,
+            height: img_data.height,
+            png_base64: format!("data:image/png;base64,{}", b64),
+        }))
     }
 }

@@ -27,7 +27,7 @@ pub async fn set_clipboard_handler(
                 StatusCode::FORBIDDEN,
                 Json(json!({
                     "error": "ClipboardSyncDisabled",
-                    "message": "Sincronizacion de portapapeles desactivada en los ajustes"
+                    "message": "Clipboard sync is disabled in settings"
                 })),
             ));
         }
@@ -37,12 +37,25 @@ pub async fn set_clipboard_handler(
     if let Ok(Json(payload)) = body {
         match payload.payload_type.as_str() {
             "text" => {
-                ClipboardManager::set_text(&payload.content).map_err(|e| {
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({ "error": "ClipboardError", "message": e })),
-                    )
-                })?;
+                let content = payload.content.clone();
+                let length = content.len();
+                tokio::task::spawn_blocking(move || ClipboardManager::set_text(&content))
+                    .await
+                    .map_err(|e| {
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({
+                                "error": "ClipboardError",
+                                "message": format!("Clipboard task failed: {}", e)
+                            })),
+                        )
+                    })?
+                    .map_err(|e| {
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({ "error": "ClipboardError", "message": e })),
+                        )
+                    })?;
 
                 let summary = if payload.content.chars().count() > 50 {
                     format!(
@@ -50,7 +63,7 @@ pub async fn set_clipboard_handler(
                         payload.content.chars().take(47).collect::<String>()
                     )
                 } else {
-                    payload.content.clone()
+                    payload.content
                 };
 
                 let _ = state.event_tx.send(ServerEvent::ClipboardReceived {
@@ -61,11 +74,25 @@ pub async fn set_clipboard_handler(
                 return Ok(Json(json!({
                     "status": "success",
                     "type": "text",
-                    "length": payload.content.len()
+                    "length": length
                 })));
             }
             "image" => {
-                ClipboardManager::set_image_from_base64(&payload.content).map_err(|e| {
+                let content = payload.content;
+                tokio::task::spawn_blocking(move || {
+                    ClipboardManager::set_image_from_base64(&content)
+                })
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "error": "ClipboardError",
+                            "message": format!("Clipboard task failed: {}", e)
+                        })),
+                    )
+                })?
+                .map_err(|e| {
                     (
                         StatusCode::BAD_REQUEST,
                         Json(json!({ "error": "ImageDecodeError", "message": e })),
@@ -119,14 +146,24 @@ pub async fn get_clipboard_handler(
                 StatusCode::FORBIDDEN,
                 Json(json!({
                     "error": "ClipboardSyncDisabled",
-                    "message": "Sincronizacion de portapapeles desactivada en los ajustes"
+                    "message": "Clipboard sync is disabled in settings"
                 })),
             ));
         }
     }
 
     // Check image first
-    match ClipboardManager::get_image() {
+    match tokio::task::spawn_blocking(ClipboardManager::get_image)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "error": "ClipboardError",
+                    "message": format!("Clipboard task failed: {}", e)
+                })),
+            )
+        })? {
         Ok(Some(img)) => {
             return Ok(Json(json!({
                 "status": "success",
@@ -143,7 +180,17 @@ pub async fn get_clipboard_handler(
     }
 
     // Check text
-    match ClipboardManager::get_text() {
+    match tokio::task::spawn_blocking(ClipboardManager::get_text)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "error": "ClipboardError",
+                    "message": format!("Clipboard task failed: {}", e)
+                })),
+            )
+        })? {
         Ok(Some(text)) => Ok(Json(json!({
             "status": "success",
             "type": "text",
