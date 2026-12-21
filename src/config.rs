@@ -123,39 +123,7 @@ impl AppConfig {
     /// Loads the configuration from disk, or generates and saves a new default configuration
     pub fn load_or_create() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         if let Some(path) = Self::config_file_path() {
-            if path.exists() {
-                let content = fs::read_to_string(&path)?;
-                if let Ok(mut config) = serde_json::from_str::<AppConfig>(&content) {
-                    config.config_path = Some(path);
-                    config.ensure_directories()?;
-                    return Ok(config);
-                }
-            }
-
-            // Create new configuration
-            let config = AppConfig {
-                device_name: Self::default_device_name(),
-                port: DEFAULT_PORT,
-                token: Self::generate_token(),
-                device_tokens: Vec::new(),
-                download_dir: Self::default_download_dir(),
-                auto_update: true,
-                autostart: true,
-                shortcut_url: None,
-                notifications_enabled: true,
-                play_sound: true,
-                open_folder_on_receive: false,
-                clipboard_sync: true,
-                language: Language::detect_system(),
-                custom_host: None,
-                bind_addresses: Vec::new(),
-                runtime_bind_override: None,
-                config_path: Some(path.clone()),
-            };
-
-            config.save_to_path(&path)?;
-            config.ensure_directories()?;
-            return Ok(config);
+            return Self::load_or_create_at(&path, Self::default_download_dir());
         }
 
         // Fallback in-memory/local
@@ -182,6 +150,94 @@ impl AppConfig {
         Ok(fallback)
     }
 
+    fn backup_corrupt_config(path: &Path) -> Option<PathBuf> {
+        let file_name = path.file_name()?;
+        let backup_path = path.with_file_name(format!("{}.bak", file_name.to_string_lossy()));
+        match fs::copy(path, &backup_path) {
+            Ok(_) => Some(backup_path),
+            Err(copy_err) => {
+                tracing::error!(
+                    "Failed to copy corrupt config {:?} to {:?}: {}",
+                    path,
+                    backup_path,
+                    copy_err
+                );
+                match fs::rename(path, &backup_path) {
+                    Ok(_) => Some(backup_path),
+                    Err(rename_err) => {
+                        tracing::error!(
+                            "Failed to rename corrupt config {:?} to {:?}: {}",
+                            path,
+                            backup_path,
+                            rename_err
+                        );
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    fn load_or_create_at(
+        path: &Path,
+        download_dir: PathBuf,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        if path.exists() {
+            match fs::read_to_string(path) {
+                Ok(content) => match serde_json::from_str::<AppConfig>(&content) {
+                    Ok(mut config) => {
+                        config.config_path = Some(path.to_path_buf());
+                        config.ensure_directories()?;
+                        return Ok(config);
+                    }
+                    Err(err) => {
+                        let backup_path = Self::backup_corrupt_config(path);
+                        tracing::error!(
+                            "Failed to parse config at {:?}: {}. Backed up to {:?} before regenerating defaults.",
+                            path,
+                            err,
+                            backup_path
+                        );
+                    }
+                },
+                Err(err) => {
+                    let backup_path = Self::backup_corrupt_config(path);
+                    tracing::error!(
+                        "Failed to read config at {:?}: {}. Backed up to {:?} before regenerating defaults.",
+                        path,
+                        err,
+                        backup_path
+                    );
+                }
+            }
+        }
+
+        // Create new configuration
+        let config = AppConfig {
+            device_name: Self::default_device_name(),
+            port: DEFAULT_PORT,
+            token: Self::generate_token(),
+            device_tokens: Vec::new(),
+            download_dir,
+            auto_update: true,
+            autostart: true,
+            shortcut_url: None,
+            notifications_enabled: true,
+            play_sound: true,
+            open_folder_on_receive: false,
+            clipboard_sync: true,
+            language: Language::detect_system(),
+            custom_host: None,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
+            config_path: Some(path.to_path_buf()),
+        };
+
+        config.save_to_path(path)?;
+        config.ensure_directories()?;
+        Ok(config)
+    }
+
     /// Saves the current configuration to disk when a config path is attached
     pub fn save(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if let Some(ref path) = self.config_path {
@@ -191,7 +247,11 @@ impl AppConfig {
     }
 
     fn save_to_path(&self, path: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        if let Some(parent) = path.parent() {
+        use std::io::Write;
+
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             fs::create_dir_all(parent)?;
             #[cfg(unix)]
             {
@@ -199,22 +259,42 @@ impl AppConfig {
                 let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
             }
         }
+
         let json = serde_json::to_string_pretty(self)?;
-        #[cfg(unix)]
-        {
-            use std::io::Write;
-            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(path)?;
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "config.json".to_string());
+        let tmp_path = path.with_file_name(format!("{}.tmp.{}", file_name, std::process::id()));
+
+        let write_result = (|| -> std::io::Result<()> {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&tmp_path)?;
             file.write_all(json.as_bytes())?;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+            file.sync_all()?;
+            drop(file);
+
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
+            }
+
+            fs::rename(&tmp_path, path)?;
+            Ok(())
+        })();
+
+        if let Err(err) = write_result {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(Box::new(err));
         }
-        #[cfg(not(unix))]
-        fs::write(path, json)?;
+
         Ok(())
     }
 
@@ -980,5 +1060,110 @@ mod tests {
         assert!(config.is_valid_api_token(&new_master));
         assert!(!config.is_valid_api_token("master-token-abc"));
         assert!(!config.is_valid_api_token(&issued.token));
+    }
+
+    fn make_temp_test_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "dropbridge-config-test-{}-{}-{}",
+            label,
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_save_to_path_is_atomic_and_cleans_temp_file() {
+        let dir = make_temp_test_dir("atomic-save");
+        let config_path = dir.join("config.json");
+        let tmp_path = dir.join(format!("config.json.tmp.{}", std::process::id()));
+
+        let mut config = AppConfig {
+            device_name: "AtomicPC".to_string(),
+            port: 53317,
+            token: "initial-token".to_string(),
+            device_tokens: Vec::new(),
+            download_dir: dir.join("downloads"),
+            auto_update: false,
+            autostart: false,
+            shortcut_url: None,
+            notifications_enabled: true,
+            play_sound: true,
+            open_folder_on_receive: false,
+            clipboard_sync: true,
+            language: Language::En,
+            custom_host: None,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
+            config_path: Some(config_path.clone()),
+        };
+
+        config.save_to_path(&config_path).unwrap();
+        assert!(config_path.exists());
+        assert!(!tmp_path.exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&config_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        config.token = "updated-token".to_string();
+        config.save_to_path(&config_path).unwrap();
+        assert!(!tmp_path.exists());
+
+        let reloaded: AppConfig =
+            serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        assert_eq!(reloaded.token, "updated-token");
+        assert_eq!(reloaded.device_name, "AtomicPC");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_load_or_create_backs_up_corrupt_config() {
+        let dir = make_temp_test_dir("corrupt-backup");
+        let config_path = dir.join("config.json");
+        let backup_path = dir.join("config.json.bak");
+        let downloads_dir = dir.join("downloads");
+        let corrupt_payload = "{ not valid json ::: \"token\": \"keep-me\"";
+
+        fs::write(&config_path, corrupt_payload).unwrap();
+
+        let loaded = AppConfig::load_or_create_at(&config_path, downloads_dir.clone()).unwrap();
+        assert_eq!(loaded.token.len(), 64);
+        assert!(backup_path.exists());
+        assert_eq!(fs::read_to_string(&backup_path).unwrap(), corrupt_payload);
+
+        let persisted: AppConfig =
+            serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        assert_eq!(persisted.token, loaded.token);
+        assert!(downloads_dir.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_load_or_create_backs_up_unreadable_utf8_config() {
+        let dir = make_temp_test_dir("invalid-utf8-backup");
+        let config_path = dir.join("config.json");
+        let backup_path = dir.join("config.json.bak");
+        let downloads_dir = dir.join("downloads");
+        let invalid_bytes = [0xffu8, 0xfe, 0xfd, 0x00, 0x80];
+
+        fs::write(&config_path, invalid_bytes).unwrap();
+
+        let loaded = AppConfig::load_or_create_at(&config_path, downloads_dir).unwrap();
+        assert_eq!(loaded.token.len(), 64);
+        assert!(backup_path.exists());
+        assert_eq!(fs::read(&backup_path).unwrap(), invalid_bytes);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
