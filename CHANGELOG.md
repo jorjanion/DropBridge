@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-21
+
+### Security
+* Prevented PowerShell injection in Windows toast notifications by passing titles and messages through environment variables to a static script instead of interpolating strings into `-Command` (`src/notification.rs`).
+* Added strict `http://`/`https://` URL validation and safe opening via Win32 `ShellExecuteW` on Windows (`NotificationManager::open_url`) instead of passing URLs to `explorer` (`src/notification.rs`, `src/main.rs`, `src/ui.rs`).
+* Scoped pairing redemption and API Bearer authentication rate limits per client IP with bounded memory tracking and warning logs for failed API attempts without logging token values (`src/auth.rs`, `src/server/mod.rs`, `src/server/middleware.rs`, `src/server/routes_setup.rs`).
+* Stored newly issued device tokens hashed with SHA-256 (`token_hash`) in `config.json` while remaining backwards-compatible with legacy plaintext device tokens (`src/config.rs`).
+* Hardened the auto-updater by removing the `gh` CLI fallback, restricting download URLs to `https://github.com/jorjanion/DropBridge/releases/download/`, verifying `SHA256SUMS.txt` digests in constant time before installing, and adding `SHA256SUMS.txt` generation plus tests to the release workflow (`src/updater.rs`, `.github/workflows/release.yml`, `scripts/build-appimage.sh`).
+* Validated `?host=` and `Host` headers in `/setup` against detected local endpoints or `custom_host`, restricted `shortcut_url` to `https://`, and tightened `/setup` CSP to `script-src 'self'` without `'unsafe-inline'` (`src/server/routes_setup.rs`, `src/server/mod.rs`).
+
+### Fixed
+* Enabled `arboard`'s `wayland-data-control` feature, persisted the `Clipboard` instance across calls with automatic reset on compositor errors, moved PNG encoding outside the mutex, offloaded clipboard operations to `tokio::task::spawn_blocking`, and translated disabled-sync API error messages to English (`Cargo.toml`, `src/clipboard.rs`, `src/server/routes_clipboard.rs`).
+* Fixed the duplicate `data:image/png;base64,` prefix in the `/setup` web clipboard image preview (`assets/web/setup.js`).
+* Fixed Linux non-AppImage auto-updates by extracting the `drop-bridge` binary from `.tar.gz` archives instead of overwriting the executable with compressed bytes (`src/updater.rs`).
+* Added an RAII `TempFileGuard` to clean up `.part_*` files on aborted or cancelled uploads, atomic unique destination reservation to prevent concurrent overwrites, a 10 GiB max upload size (`413`), and a 60-second chunk read timeout (`408`) (`src/server/routes_upload.rs`).
+* Made `config.json` saves atomic via sibling temp file, `sync_all()`, and rename, and backed up unreadable or invalid configs to `config.json.bak` before regenerating defaults (`src/config.rs`).
+* Fixed Win32 GDI button font leak on `WM_DESTROY`, unified window class background brush color (`0x002a170f`), cached the BGRA QR buffer instead of converting on every `WM_PAINT`, and resolved all Clippy warnings across targets (`src/ui.rs`, `src/updater.rs`, `src/main.rs`).
+* Fixed the duplicate Win32 `repaint` function in the Linux GTK UI module (`src/ui.rs`).
+
+### Changed
+* Extracted the inline `/setup` HTML, CSS, and JavaScript into `assets/web/setup.html`, `assets/web/setup.css`, and `assets/web/setup.js` (served at `/setup.css` and `/setup.js`) and removed `user-scalable=no` from the viewport meta tag (`src/server/routes_setup.rs`, `src/server/mod.rs`).
+* Unified system tray command handling through `TrayCommand`, localized the network interface submenu and Linux autostart label across all 8 languages, and wired mDNS `refresh()` on network changes and `stop()` on clean shutdown (`src/tray.rs`, `src/i18n.rs`, `src/mdns.rs`, `src/main.rs`).
+* Pinned `appimagetool` to release `1.9.0` with optional `APPIMAGETOOL_SHA256` verification (`scripts/build-appimage.sh`).
+
+### Removed
+* Removed the unused legacy `/shortcut/Drop_Bridge.shortcut` endpoint and file, duplicate `resources/linux/drop-bridge.png`, `scripts/make_tiktok.py`, stale `X-AppImage-Version=1.1.0` metadata, unused `QrManager::render_terminal`, unused `NotificationManager` helpers (`open_file`, `open_folder_and_select`), and 4 unused `i18n` keys.
+
 ## [1.6.0] - 2026-12-18
 
 ### Fixed
