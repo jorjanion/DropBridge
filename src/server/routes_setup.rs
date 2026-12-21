@@ -690,7 +690,7 @@ const SETUP_SCRIPT: &str = r#"
                         if (clipboardImgPreview) {
                             const img = document.createElement('img');
                             img.alt = 'PC Clipboard';
-                            img.src = 'data:image/png;base64,' + payload.content;
+                            img.src = payload.content.startsWith('data:image/') ? payload.content : ('data:image/png;base64,' + payload.content);
                             clipboardImgPreview.appendChild(img);
                             clipboardImgPreview.style.display = 'block';
                         }
@@ -742,10 +742,16 @@ fn derive_device_label_from_ua(ua: &str) -> &'static str {
 /// Exchanges a single-use pairing token for a persistent per-device API token.
 pub async fn redeem_pairing_handler(
     State(state): State<AppState>,
+    extensions: axum::http::Extensions,
     headers: HeaderMap,
     Json(payload): Json<RedeemPairingRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !state.pair_rate_limiter.check_allowed() {
+    let ip = extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|ci| ci.0.ip())
+        .unwrap_or_else(|| std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+
+    if !state.pair_rate_limiter.check_allowed_ip(ip) {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({
@@ -757,7 +763,7 @@ pub async fn redeem_pairing_handler(
 
     let candidate = payload.pair_token.trim();
     if !state.pairing.redeem(candidate) {
-        state.pair_rate_limiter.record_failure();
+        state.pair_rate_limiter.record_failure_ip(ip);
         return Err((
             StatusCode::UNAUTHORIZED,
             Json(json!({
@@ -829,7 +835,23 @@ pub async fn setup_page_handler(
         String::new()
     };
 
-    let host_param = match &query.host {
+    let all_endpoints = crate::config::AppConfig::get_available_endpoints();
+    let custom_host_trimmed = conf
+        .custom_host
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let is_allowed_host = |candidate: &str| -> bool {
+        all_endpoints.iter().any(|ep| ep.ip == candidate) || custom_host_trimmed == Some(candidate)
+    };
+
+    let validated_query_host = query
+        .host
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty() && is_allowed_host(h));
+
+    let host_param = match validated_query_host {
         Some(h) => format!("&host={}", urlencoding::encode(h)),
         None => String::new(),
     };
@@ -858,29 +880,19 @@ pub async fn setup_page_handler(
         .and_then(|h| h.to_str().ok())
         .map(|h| {
             if let Some((host_part, _)) = h.split_once(':') {
-                host_part.to_string()
+                host_part.trim()
             } else {
-                h.to_string()
+                h.trim()
             }
         })
-        .filter(|h| h != "localhost" && h != "127.0.0.1");
+        .filter(|h| *h != "localhost" && *h != "127.0.0.1" && is_allowed_host(h));
 
-    let effective_host = if let Some(ref q_host) = query.host {
-        let trimmed = q_host.trim();
-        if !trimmed.is_empty() {
-            trimmed.to_string()
-        } else {
-            conf.resolve_primary_host()
-        }
-    } else if let Some(ref c_host) = conf.custom_host {
-        let trimmed = c_host.trim();
-        if !trimmed.is_empty() {
-            trimmed.to_string()
-        } else {
-            header_host.unwrap_or_else(|| conf.resolve_primary_host())
-        }
+    let effective_host = if let Some(q_host) = validated_query_host {
+        q_host.to_string()
+    } else if let Some(c_host) = custom_host_trimmed {
+        c_host.to_string()
     } else if let Some(h) = header_host {
-        h
+        h.to_string()
     } else {
         conf.resolve_primary_host()
     };
@@ -913,9 +925,10 @@ pub async fn setup_page_handler(
     let shortcut_install_url = conf
         .shortcut_url
         .as_deref()
+        .map(str::trim)
+        .filter(|u| u.starts_with("https://"))
         .unwrap_or(DEFAULT_SHORTCUT_ICLOUD_URL);
 
-    let all_endpoints = crate::config::AppConfig::get_available_endpoints();
     let bound_ips: Vec<String> = conf
         .resolve_bind_addrs_with_endpoints(&all_endpoints)
         .into_iter()
@@ -1591,20 +1604,6 @@ pub async fn setup_page_handler(
     )
 }
 
-pub async fn shortcut_download_handler() -> impl IntoResponse {
-    let bytes = include_bytes!("../../resources/shortcut/Drop_Bridge.shortcut");
-    (
-        [
-            (header::CONTENT_TYPE, "application/x-apple-shortcut"),
-            (
-                header::CONTENT_DISPOSITION,
-                "attachment; filename=\"Drop Bridge.shortcut\"",
-            ),
-        ],
-        bytes.as_slice(),
-    )
-}
-
 /// Redirects `GET /` (with optional setup query parameters) to `/setup`.
 pub async fn root_redirect_handler(Query(query): Query<SetupQuery>) -> Redirect {
     let mut params = Vec::new();
@@ -1985,5 +1984,66 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn test_setup_page_rejects_untrusted_host_query() {
+        let (state, _) = AppState::new(test_config());
+        let app = create_router(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/setup?host=evil.example")
+                    .header(header::HOST, "evil.example:53317")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let html = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            !html.contains("evil.example"),
+            "untrusted host should be rejected and omitted from setup page and setup-data"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_setup_page_rejects_non_https_shortcut_url() {
+        let mut cfg = test_config();
+        cfg.shortcut_url = Some("javascript:alert(1)".to_string());
+        let (state, _) = AppState::new(cfg);
+        let app = create_router(state);
+
+        let res = app
+            .oneshot(Request::builder().uri("/setup").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let html = String::from_utf8(body.to_vec()).unwrap();
+        assert!(!html.contains("javascript:alert(1)"));
+        assert!(html.contains(super::DEFAULT_SHORTCUT_ICLOUD_URL));
+    }
+
+    #[tokio::test]
+    async fn test_legacy_shortcut_download_route_is_removed() {
+        let (state, _) = AppState::new(test_config());
+        let app = create_router(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/shortcut/Drop_Bridge.shortcut")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 }

@@ -133,10 +133,6 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/shared/download/{ticket}",
             get(routes_share::download_by_ticket_handler),
-        )
-        .route(
-            "/shortcut/Drop_Bridge.shortcut",
-            get(routes_setup::shortcut_download_handler),
         );
 
     // Protected API routes (Bearer token required)
