@@ -9,4 +9,3 @@ Type=Application
 Categories=Network;FileTransfer;Utility;
 Keywords=dropbridge;apple;transfer;share;ios;shortcut;
 StartupNotify=false
-X-AppImage-Version=1.1.0

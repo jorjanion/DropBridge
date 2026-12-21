@@ -15,17 +15,6 @@ impl QrManager {
         )
     }
 
-    /// Renders QR code as terminal ASCII string
-    pub fn render_terminal(content: &str) -> Result<String, String> {
-        let code = QrCode::new(content.as_bytes())
-            .map_err(|e| format!("Failed to generate QR code: {}", e))?;
-        Ok(code
-            .render::<qrcode::render::unicode::Dense1x2>()
-            .dark_color(qrcode::render::unicode::Dense1x2::Dark)
-            .light_color(qrcode::render::unicode::Dense1x2::Light)
-            .build())
-    }
-
     /// Renders QR code to PNG byte buffer
     pub fn render_png(content: &str, width_px: u32) -> Result<Vec<u8>, String> {
         let code = QrCode::new(content.as_bytes())
