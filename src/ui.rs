@@ -40,6 +40,7 @@ pub mod win_ui {
     const WM_APP_REFRESH_PAINT: u32 = WM_APP + 5;
 
     static WINDOW_HWND: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+    static BUTTON_FONT: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 
     const BTN_OPEN_DOWNLOADS: usize = 101;
     const BTN_SEND_FILES: usize = 102;
@@ -52,10 +53,21 @@ pub mod win_ui {
         pairing: Arc<PairingManager>,
         shared_files: Arc<ShareStore>,
         cmd_tx: UnboundedSender<TrayCommand>,
-        qr_rgba: std::sync::RwLock<Vec<u8>>,
+        qr_bgra: std::sync::RwLock<Vec<u8>>,
         qr_size: std::sync::RwLock<u32>,
         pairing_url: std::sync::RwLock<String>,
         connection_label: std::sync::RwLock<String>,
+    }
+
+    fn rgba_to_bgra(rgba: &[u8]) -> Vec<u8> {
+        let mut bgra = Vec::with_capacity(rgba.len());
+        for chunk in rgba.chunks_exact(4) {
+            bgra.push(chunk[2]); // B
+            bgra.push(chunk[1]); // G
+            bgra.push(chunk[0]); // R
+            bgra.push(chunk[3]); // A
+        }
+        bgra
     }
 
     static GLOBAL_STATE: OnceLock<UiState> = OnceLock::new();
@@ -123,7 +135,8 @@ pub mod win_ui {
                     .max_dimensions(240, 240)
                     .build();
                 *state.qr_size.write().unwrap_or_else(|e| e.into_inner()) = qr_image.width();
-                *state.qr_rgba.write().unwrap_or_else(|e| e.into_inner()) = qr_image.into_raw();
+                *state.qr_bgra.write().unwrap_or_else(|e| e.into_inner()) =
+                    rgba_to_bgra(qr_image.as_raw());
                 *state.pairing_url.write().unwrap_or_else(|e| e.into_inner()) = pairing_url;
 
                 let hwnd = WINDOW_HWND.load(Ordering::SeqCst) as HWND;
@@ -241,14 +254,14 @@ pub mod win_ui {
             .max_dimensions(240, 240)
             .build();
         let qr_size = qr_image.width();
-        let qr_rgba = qr_image.into_raw();
+        let qr_bgra = rgba_to_bgra(qr_image.as_raw());
 
         let _ = GLOBAL_STATE.set(UiState {
             config,
             pairing,
             shared_files,
             cmd_tx,
-            qr_rgba: std::sync::RwLock::new(qr_rgba),
+            qr_bgra: std::sync::RwLock::new(qr_bgra),
             qr_size: std::sync::RwLock::new(qr_size),
             pairing_url: std::sync::RwLock::new(pairing_url),
             connection_label: std::sync::RwLock::new(conn_label),
@@ -268,7 +281,7 @@ pub mod win_ui {
             let h_instance =
                 windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
 
-            let bg_brush = CreateSolidBrush(0x00170F); // #0f172a in BGR
+            let bg_brush = CreateSolidBrush(0x002a170f); // #0f172a in BGR
 
             let cx_icon = GetSystemMetrics(SM_CXICON);
             let cy_icon = GetSystemMetrics(SM_CYICON);
@@ -277,7 +290,7 @@ pub mod win_ui {
 
             let mut h_icon_big = LoadImageW(
                 h_instance,
-                1 as *const u16,
+                std::ptr::dangling::<u16>(),
                 IMAGE_ICON,
                 cx_icon,
                 cy_icon,
@@ -285,7 +298,7 @@ pub mod win_ui {
             );
             let mut h_icon_small = LoadImageW(
                 h_instance,
-                1 as *const u16,
+                std::ptr::dangling::<u16>(),
                 IMAGE_ICON,
                 cx_smicon,
                 cy_smicon,
@@ -444,6 +457,10 @@ pub mod win_ui {
                             .collect::<Vec<_>>()
                             .as_ptr(),
                     );
+                    let prev_font = BUTTON_FONT.swap(font as *mut _, Ordering::SeqCst);
+                    if !prev_font.is_null() {
+                        DeleteObject(prev_font);
+                    }
 
                     let lang = GLOBAL_STATE
                         .get()
@@ -582,9 +599,7 @@ pub mod win_ui {
                                     .read()
                                     .unwrap_or_else(|e| e.into_inner())
                                     .clone();
-                                NotificationManager::open_directory(&std::path::PathBuf::from(
-                                    &url,
-                                ));
+                                NotificationManager::open_url(&url);
                             }
                             BTN_MINIMIZE => {
                                 ShowWindow(hwnd, SW_HIDE);
@@ -697,11 +712,7 @@ pub mod win_ui {
                             .read()
                             .unwrap_or_else(|e| e.into_inner())
                             .clone();
-                        let qr_rgba = state
-                            .qr_rgba
-                            .read()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .clone();
+                        let qr_bgra = state.qr_bgra.read().unwrap_or_else(|e| e.into_inner());
                         let qr_size = *state.qr_size.read().unwrap_or_else(|e| e.into_inner());
 
                         SetTextColor(hdc, 0x00b8a394); // Muted grey in BGR (#94a3b8)
@@ -727,16 +738,7 @@ pub mod win_ui {
                         FillRect(hdc, &qr_rect, white_brush);
                         DeleteObject(white_brush as _);
 
-                        // Render QR Code onto HDC using StretchDIBits
-                        // Convert RGBA to 32-bit BGRA for Win32 GDI
-                        let mut bgra = Vec::with_capacity(qr_rgba.len());
-                        for chunk in qr_rgba.chunks(4) {
-                            bgra.push(chunk[2]); // B
-                            bgra.push(chunk[1]); // G
-                            bgra.push(chunk[0]); // R
-                            bgra.push(chunk[3]); // A
-                        }
-
+                        // Render cached 32-bit BGRA QR Code onto HDC using StretchDIBits
                         let mut bmi: BITMAPINFO = std::mem::zeroed();
                         bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
                         bmi.bmiHeader.biWidth = qr_size as i32;
@@ -755,7 +757,7 @@ pub mod win_ui {
                             0,
                             qr_size as i32,
                             qr_size as i32,
-                            bgra.as_ptr() as _,
+                            qr_bgra.as_ptr() as _,
                             &bmi,
                             DIB_RGB_COLORS,
                             SRCCOPY,
@@ -829,6 +831,10 @@ pub mod win_ui {
                 }
 
                 WM_DESTROY => {
+                    let font = BUTTON_FONT.swap(std::ptr::null_mut(), Ordering::SeqCst);
+                    if !font.is_null() {
+                        DeleteObject(font);
+                    }
                     WINDOW_HWND.store(std::ptr::null_mut(), Ordering::SeqCst);
                     PostQuitMessage(0);
                     0
@@ -1073,7 +1079,7 @@ pub mod win_ui {
                 };
                 let pair_token = pairing.current_token();
                 let url = QrManager::pairing_url(&host, port, &pair_token);
-                NotificationManager::open_directory(&std::path::PathBuf::from(&url));
+                NotificationManager::open_url(&url);
             }
         });
 
