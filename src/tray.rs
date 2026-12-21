@@ -1,5 +1,4 @@
 use crate::autostart::AutostartManager;
-use crate::clipboard::ClipboardManager;
 use crate::config::{AppConfig, SharedConfig, read_config, write_config};
 use crate::i18n::{Language, t};
 use crate::notification::NotificationManager;
@@ -108,7 +107,7 @@ fn run_tray_loop(
 
     // Settings submenu
     let settings_submenu = Submenu::new(strings.tray_settings, true);
-    let autostart_item = CheckMenuItem::new(strings.tray_autostart, true, is_autostart, None);
+    let autostart_item = CheckMenuItem::new(strings.autostart_label(), true, is_autostart, None);
     let notif_item = CheckMenuItem::new(strings.tray_notifications, true, is_notif, None);
     let sound_item = CheckMenuItem::new(strings.tray_sound, true, is_sound, None);
     let open_folder_item =
@@ -119,9 +118,9 @@ fn run_tray_loop(
         CheckMenuItem::new(strings.tray_auto_update, true, is_auto_update, None);
 
     // Network Interface submenu (multi-select checkboxes)
-    let network_submenu = Submenu::new("🌐 Network Interface", true);
+    let network_submenu = Submenu::new(strings.tray_network_interface, true);
     let is_auto = active_bind_ips.is_empty();
-    let auto_item = CheckMenuItem::new("Auto (LAN + Tailscale)", true, is_auto, None);
+    let auto_item = CheckMenuItem::new(strings.tray_network_auto, true, is_auto, None);
     network_submenu.append(&auto_item)?;
 
     let mut endpoint_items: Vec<(Option<String>, CheckMenuItem)> = Vec::new();
@@ -254,37 +253,20 @@ fn run_tray_loop(
             if event.id == open_id {
                 win_ui::show_window();
             } else if event.id == dl_id {
-                let conf = read_config(&config);
-                NotificationManager::open_directory(&conf.download_dir);
+                let _ = cmd_tx.send(TrayCommand::OpenDownloads);
             } else if event.id == send_files_id {
                 let _ = cmd_tx.send(TrayCommand::ShareFiles);
             } else if event.id == clear_shared_id {
                 let _ = cmd_tx.send(TrayCommand::ClearSharedFiles);
             } else if event.id == token_id {
-                let conf = read_config(&config);
-                if let Err(e) = ClipboardManager::set_text(&conf.token) {
-                    error!("Failed to copy token: {}", e);
-                } else {
-                    let strings = t(conf.language);
-                    NotificationManager::notify_message(strings.ui_title, strings.token_copied);
-                }
+                let _ = cmd_tx.send(TrayCommand::CopyToken);
             } else if event.id == regen_id {
                 let _ = cmd_tx.send(TrayCommand::RegenerateToken);
             } else if event.id == web_id {
                 let _ = cmd_tx.send(TrayCommand::PairDevice);
             } else if event.id == autostart_id {
-                let is_enabled = AutostartManager::is_enabled();
-                let new_state = !is_enabled;
-                if let Err(e) = AutostartManager::set_enabled(new_state) {
-                    error!("Failed to toggle autostart: {}", e);
-                } else {
-                    autostart_item.set_checked(new_state);
-                    let mut conf = write_config(&config);
-                    conf.autostart = new_state;
-                    let _ = conf.save();
-                    drop(conf);
-                    win_ui::update_language();
-                }
+                autostart_item.set_checked(!AutostartManager::is_enabled());
+                let _ = cmd_tx.send(TrayCommand::ToggleAutostart);
             } else if event.id == notif_id {
                 let mut conf = write_config(&config);
                 conf.notifications_enabled = !conf.notifications_enabled;
@@ -333,7 +315,13 @@ fn run_tray_loop(
                     regen_item.set_text(new_strings.tray_regenerate_token);
                     web_item.set_text(new_strings.tray_browser);
                     settings_submenu.set_text(new_strings.tray_settings);
-                    autostart_item.set_text(new_strings.tray_autostart);
+                    autostart_item.set_text(new_strings.autostart_label());
+                    network_submenu.set_text(new_strings.tray_network_interface);
+                    if let Some((_, auto_item)) =
+                        endpoint_items.iter().find(|(ip, _)| ip.is_none())
+                    {
+                        auto_item.set_text(new_strings.tray_network_auto);
+                    }
                     notif_item.set_text(new_strings.tray_notifications);
                     sound_item.set_text(new_strings.tray_sound);
                     open_folder_item.set_text(new_strings.tray_open_folder);
@@ -428,8 +416,9 @@ fn run_tray_loop(
                             .map(|a| a.ip().to_string())
                             .collect()
                     };
+                    let strings = t(current_lang);
                     let display = if is_auto {
-                        "Auto (LAN + Tailscale)".to_string()
+                        strings.tray_network_auto.to_string()
                     } else {
                         active_ips.join(", ")
                     };
@@ -446,10 +435,11 @@ fn run_tray_loop(
                 win_ui::refresh_pairing_state();
                 let _ = cmd_tx.send(TrayCommand::ReloadNetwork);
 
-                NotificationManager::notify_message(
-                    "Drop Bridge",
-                    &format!("Listening on: {}", host_display),
-                );
+                let strings = t(current_lang);
+                let msg = strings
+                    .notif_listening_on_fmt
+                    .replacen("{}", &host_display, 1);
+                NotificationManager::notify_message(strings.ui_title, &msg);
             } else if event.id == update_id {
                 let _ = cmd_tx.send(TrayCommand::CheckUpdate);
             } else if event.id == exit_id {

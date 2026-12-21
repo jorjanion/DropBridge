@@ -214,7 +214,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let device_name = config.device_name.clone();
 
     // Start mDNS advertisement
-    let _mdns = match MdnsResponder::start(&device_name, port) {
+    let mut mdns = match MdnsResponder::start(&device_name, port) {
         Ok(m) => {
             info!("mDNS responder started for {}", device_name);
             Some(m)
@@ -226,7 +226,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
 
     // Initialize server state & broadcast channel
-    let peers = _mdns
+    let peers = mdns
         .as_ref()
         .map(|m| m.peers())
         .unwrap_or_else(MdnsResponder::empty_peers);
@@ -323,10 +323,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let config_arc = state.config.clone();
 
     // Sync autostart command if enabled (ensures --minimized flag and current path are registered)
-    if config.autostart {
-        if let Err(e) = AutostartManager::set_enabled(true) {
-            warn!("Failed to sync autostart entry: {}", e);
-        }
+    if config.autostart
+        && let Err(e) = AutostartManager::set_enabled(true)
+    {
+        warn!("Failed to sync autostart entry: {}", e);
     }
 
     // Set up System Tray command channel before starting UI thread
@@ -374,6 +374,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 let desired = read_config(&config_arc).resolve_bind_addrs();
                 if server_mgr.reconcile(&desired, router.clone()).await {
                     win_ui::refresh_pairing_state();
+                    if let (Some(m), Some(ip)) = (mdns.as_mut(), pick_mdns_ip(&desired))
+                        && let Err(e) = m.refresh(&device_name, port, ip)
+                    {
+                        warn!("Failed to refresh mDNS responder: {}", e);
+                    }
                 }
                 continue;
             }
@@ -394,7 +399,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     "Opening pairing portal: http://{}:{}/setup",
                     primary_host, port
                 );
-                NotificationManager::open_directory(&std::path::PathBuf::from(&pair_url));
+                NotificationManager::open_url(&pair_url);
             }
             TrayCommand::ShareFiles => {
                 let state_clone = state.clone();
@@ -458,15 +463,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 if let Err(e) = AutostartManager::set_enabled(!is_enabled) {
                     error!("Failed to toggle autostart: {}", e);
                 } else {
-                    let mut conf = write_config(&config_arc);
-                    conf.autostart = !is_enabled;
-                    let _ = conf.save();
+                    {
+                        let mut conf = write_config(&config_arc);
+                        conf.autostart = !is_enabled;
+                        let _ = conf.save();
+                    }
+                    win_ui::update_language();
                 }
             }
             TrayCommand::ReloadNetwork => {
                 let addrs = read_config(&config_arc).resolve_bind_addrs();
                 if let Err(e) = server_mgr.rebind(&addrs, router.clone()).await {
                     error!("Failed to reload network listeners: {}", e);
+                }
+                if let (Some(m), Some(ip)) = (mdns.as_mut(), pick_mdns_ip(&addrs))
+                    && let Err(e) = m.refresh(&device_name, port, ip)
+                {
+                    warn!("Failed to refresh mDNS responder: {}", e);
                 }
             }
             TrayCommand::CheckUpdate => {
@@ -478,6 +491,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             TrayCommand::Exit => {
                 info!("Shutdown requested from tray. Exiting cleanly...");
+                if let Some(m) = mdns.as_ref() {
+                    m.stop();
+                }
                 server_mgr.shutdown().await;
                 win_ui::close_window();
                 release_single_instance_lock();
@@ -488,6 +504,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     info!("DropBridge stopped.");
     Ok(())
+}
+
+fn pick_mdns_ip(addrs: &[std::net::SocketAddr]) -> Option<std::net::IpAddr> {
+    addrs
+        .iter()
+        .map(|a| a.ip())
+        .find(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        .or_else(|| {
+            AppConfig::resolve_lan_ips()
+                .into_iter()
+                .find(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        })
 }
 
 /// Parses a NUL-separated UTF-16 buffer returned by Win32 `GetOpenFileNameW`.

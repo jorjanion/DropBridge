@@ -136,6 +136,9 @@ pub struct Translations {
     pub tray_browser: &'static str,
     pub tray_settings: &'static str,
     pub tray_autostart: &'static str,
+    pub tray_autostart_linux: &'static str,
+    pub tray_network_interface: &'static str,
+    pub tray_network_auto: &'static str,
     pub tray_notifications: &'static str,
     pub tray_sound: &'static str,
     pub tray_open_folder: &'static str,
@@ -151,21 +154,19 @@ pub struct Translations {
     // UI Window
     pub ui_title: &'static str,
     pub ui_status_online: &'static str,
-    pub ui_host_prefix: &'static str,
     pub ui_scan_tip: &'static str,
     pub ui_footer_hint: &'static str,
     pub ui_btn_downloads: &'static str,
     pub ui_btn_send_files: &'static str,
-    pub ui_btn_token: &'static str,
     pub ui_btn_browser: &'static str,
     pub ui_btn_minimize: &'static str,
-    pub ui_btn_regenerate_token: &'static str,
 
     // Notifications
     pub notif_file_received_title: &'static str,
     pub notif_clipboard_title: &'static str,
     pub notif_copied: &'static str,
     pub notif_saved_in: &'static str,
+    pub notif_listening_on_fmt: &'static str,
 
     // Updater
     pub update_offline: &'static str,
@@ -183,7 +184,6 @@ pub struct Translations {
     pub setup_pending: &'static str,
     pub setup_btn_install: &'static str,
     pub setup_btn_connect: &'static str,
-    pub setup_btn_download_file: &'static str,
     pub setup_instructions_title: &'static str,
     pub setup_step1: &'static str,
     pub setup_step2: &'static str,
@@ -222,6 +222,19 @@ pub struct Translations {
     pub notif_files_shared_fmt: &'static str,
 }
 
+impl Translations {
+    pub fn autostart_label(&self) -> &'static str {
+        #[cfg(windows)]
+        {
+            self.tray_autostart
+        }
+        #[cfg(not(windows))]
+        {
+            self.tray_autostart_linux
+        }
+    }
+}
+
 pub const EN_TRANSLATIONS: Translations = Translations {
     tray_open: "📱 Open Drop Bridge",
     tray_downloads: "📂 Open Downloads",
@@ -230,6 +243,9 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     tray_browser: "🌐 Open in Browser",
     tray_settings: "⚙️ Settings",
     tray_autostart: "Start with Windows",
+    tray_autostart_linux: "Start at Login",
+    tray_network_interface: "🌐 Network Interface",
+    tray_network_auto: "Auto (LAN + Tailscale)",
     tray_notifications: "System Notifications",
     tray_sound: "Sound on Receive",
     tray_open_folder: "Open Folder on Receive",
@@ -244,20 +260,18 @@ pub const EN_TRANSLATIONS: Translations = Translations {
 
     ui_title: "Drop Bridge",
     ui_status_online: "● Online  -  Ready to receive",
-    ui_host_prefix: "Host:",
     ui_scan_tip: "Scan with your phone camera:",
     ui_footer_hint: "Works with iOS Shortcuts and any web browser.",
     ui_btn_downloads: "Open Downloads",
     ui_btn_send_files: "Send Files...",
-    ui_btn_token: "Copy Token",
     ui_btn_browser: "Open in Browser",
     ui_btn_minimize: "Minimize to Tray",
-    ui_btn_regenerate_token: "Regenerate Token",
 
     notif_file_received_title: "Drop Bridge - File received",
     notif_clipboard_title: "Drop Bridge - Clipboard",
     notif_copied: "Copied to clipboard:",
     notif_saved_in: "Saved in",
+    notif_listening_on_fmt: "Listening on: {}",
 
     update_offline: "Could not check for updates (offline)",
     update_latest_prefix: "Drop Bridge is up to date",
@@ -273,7 +287,6 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     setup_pending: "Pending",
     setup_btn_install: "1. Download & Install Drop Bridge Shortcut",
     setup_btn_connect: "2. Link & Configure this PC",
-    setup_btn_download_file: "Download .shortcut file directly",
     setup_instructions_title: "Instructions:",
     setup_step1: "1. Tap step 1 to download and install the Drop Bridge Shortcut on your iPhone.",
     setup_step2: "2. Tap step 2 to import the security token and link this PC automatically.",
@@ -320,6 +333,9 @@ pub const ES_TRANSLATIONS: Translations = Translations {
     tray_browser: "🌐 Abrir en navegador",
     tray_settings: "⚙️ Ajustes",
     tray_autostart: "Iniciar con Windows",
+    tray_autostart_linux: "Iniciar al abrir sesión",
+    tray_network_interface: "🌐 Interfaz de red",
+    tray_network_auto: "Auto (LAN + Tailscale)",
     tray_notifications: "Notificaciones del sistema",
     tray_sound: "Sonido al recibir",
     tray_open_folder: "Abrir carpeta al recibir",
@@ -334,20 +350,18 @@ pub const ES_TRANSLATIONS: Translations = Translations {
 
     ui_title: "Drop Bridge",
     ui_status_online: "● En línea  -  Listo para recibir",
-    ui_host_prefix: "Host:",
     ui_scan_tip: "Escanea con la cámara de tu móvil:",
     ui_footer_hint: "Compatible con Atajos de iOS y cualquier navegador web.",
     ui_btn_downloads: "Abrir Descargas",
     ui_btn_send_files: "Enviar Archivos...",
-    ui_btn_token: "Copiar Token",
     ui_btn_browser: "Abrir en Navegador",
     ui_btn_minimize: "Minimizar a la Bandeja",
-    ui_btn_regenerate_token: "Regenerar Token",
 
     notif_file_received_title: "Drop Bridge - Archivo recibido",
     notif_clipboard_title: "Drop Bridge - Portapapeles",
     notif_copied: "Copiado al portapapeles:",
     notif_saved_in: "Guardado en",
+    notif_listening_on_fmt: "Escuchando en: {}",
 
     update_offline: "No se pudo comprobar actualizaciones (sin conexión)",
     update_latest_prefix: "Drop Bridge ya está actualizado",
@@ -363,7 +377,6 @@ pub const ES_TRANSLATIONS: Translations = Translations {
     setup_pending: "Pendiente",
     setup_btn_install: "1. Descargar e Instalar Atajo Drop Bridge",
     setup_btn_connect: "2. Vincular y Configurar este PC",
-    setup_btn_download_file: "Descargar archivo .shortcut directamente",
     setup_instructions_title: "Instrucciones:",
     setup_step1: "1. Pulsa en el paso 1 para descargar e instalar el Atajo Drop Bridge en tu iPhone.",
     setup_step2: "2. Pulsa en el paso 2 para importar el token de seguridad y vincular este PC automáticamente.",
@@ -410,6 +423,9 @@ pub const ZH_TRANSLATIONS: Translations = Translations {
     tray_browser: "🌐 在浏览器中打开",
     tray_settings: "⚙️ 设置",
     tray_autostart: "开机自启动",
+    tray_autostart_linux: "登录时启动",
+    tray_network_interface: "🌐 网络接口",
+    tray_network_auto: "自动 (LAN + Tailscale)",
     tray_notifications: "系统通知",
     tray_sound: "接收时播放提示音",
     tray_open_folder: "接收后打开文件夹",
@@ -424,20 +440,18 @@ pub const ZH_TRANSLATIONS: Translations = Translations {
 
     ui_title: "Drop Bridge",
     ui_status_online: "● 在线  -  随时准备接收",
-    ui_host_prefix: "主机:",
     ui_scan_tip: "使用手机相机扫描:",
     ui_footer_hint: "支持 iOS 快捷指令和任意网页浏览器。",
     ui_btn_downloads: "打开下载文件夹",
     ui_btn_send_files: "发送文件...",
-    ui_btn_token: "复制令牌",
     ui_btn_browser: "在浏览器中打开",
     ui_btn_minimize: "最小化到托盘",
-    ui_btn_regenerate_token: "重新生成令牌",
 
     notif_file_received_title: "Drop Bridge - 已收到文件",
     notif_clipboard_title: "Drop Bridge - 剪贴板",
     notif_copied: "已复制到剪贴板:",
     notif_saved_in: "已保存至",
+    notif_listening_on_fmt: "正在监听: {}",
 
     update_offline: "无法检查更新（离线）",
     update_latest_prefix: "Drop Bridge 已是最新版本",
@@ -453,7 +467,6 @@ pub const ZH_TRANSLATIONS: Translations = Translations {
     setup_pending: "待配对",
     setup_btn_install: "1. 下载并安装 Drop Bridge 快捷指令",
     setup_btn_connect: "2. 配对并配置此电脑",
-    setup_btn_download_file: "直接下载 .shortcut 文件",
     setup_instructions_title: "使用指南:",
     setup_step1: "1. 轻点步骤 1，在 iPhone 上下载并安装 Drop Bridge 快捷指令。",
     setup_step2: "2. 轻点步骤 2，导入安全令牌并自动与此电脑完成配对。",
@@ -500,6 +513,9 @@ pub const PT_TRANSLATIONS: Translations = Translations {
     tray_browser: "🌐 Abrir no Navegador",
     tray_settings: "⚙️ Configurações",
     tray_autostart: "Iniciar com o Windows",
+    tray_autostart_linux: "Iniciar ao entrar",
+    tray_network_interface: "🌐 Interface de Rede",
+    tray_network_auto: "Auto (LAN + Tailscale)",
     tray_notifications: "Notificações do Sistema",
     tray_sound: "Som ao Receber",
     tray_open_folder: "Abrir Pasta ao Receber",
@@ -514,20 +530,18 @@ pub const PT_TRANSLATIONS: Translations = Translations {
 
     ui_title: "Drop Bridge",
     ui_status_online: "● Online  -  Pronto para receber",
-    ui_host_prefix: "Host:",
     ui_scan_tip: "Escaneie com a câmera do celular:",
     ui_footer_hint: "Compatível com Atalhos iOS e qualquer navegador web.",
     ui_btn_downloads: "Abrir Downloads",
     ui_btn_send_files: "Enviar Arquivos...",
-    ui_btn_token: "Copiar Token",
     ui_btn_browser: "Abrir no Navegador",
     ui_btn_minimize: "Minimizar para a Bandeja",
-    ui_btn_regenerate_token: "Regenerar Token",
 
     notif_file_received_title: "Drop Bridge - Arquivo recebido",
     notif_clipboard_title: "Drop Bridge - Área de Transferência",
     notif_copied: "Copiado para a área de transferência:",
     notif_saved_in: "Salvo em",
+    notif_listening_on_fmt: "Ouvindo em: {}",
 
     update_offline: "Não foi possível verificar atualizações (offline)",
     update_latest_prefix: "O Drop Bridge está atualizado",
@@ -543,7 +557,6 @@ pub const PT_TRANSLATIONS: Translations = Translations {
     setup_pending: "Pendente",
     setup_btn_install: "1. Baixar e Instalar Atalho Drop Bridge",
     setup_btn_connect: "2. Vincular e Configurar este PC",
-    setup_btn_download_file: "Baixar arquivo .shortcut diretamente",
     setup_instructions_title: "Instruções:",
     setup_step1: "1. Toque no passo 1 para baixar e instalar o Atalho Drop Bridge no seu iPhone.",
     setup_step2: "2. Toque no passo 2 para importar o token de segurança e vincular este PC automaticamente.",
@@ -590,6 +603,9 @@ pub const FR_TRANSLATIONS: Translations = Translations {
     tray_browser: "🌐 Ouvrir dans le Navigateur",
     tray_settings: "⚙️ Paramètres",
     tray_autostart: "Lancer avec Windows",
+    tray_autostart_linux: "Lancer à la connexion",
+    tray_network_interface: "🌐 Interface réseau",
+    tray_network_auto: "Auto (LAN + Tailscale)",
     tray_notifications: "Notifications Système",
     tray_sound: "Son à la Réception",
     tray_open_folder: "Ouvrir le Dossier à la Réception",
@@ -604,20 +620,18 @@ pub const FR_TRANSLATIONS: Translations = Translations {
 
     ui_title: "Drop Bridge",
     ui_status_online: "● En ligne  -  Prêt à recevoir",
-    ui_host_prefix: "Hôte :",
     ui_scan_tip: "Scannez avec la caméra du téléphone :",
     ui_footer_hint: "Compatible raccourcis iOS et tout navigateur web.",
     ui_btn_downloads: "Ouvrir les Téléchargements",
     ui_btn_send_files: "Envoyer des Fichiers...",
-    ui_btn_token: "Copier le Jeton",
     ui_btn_browser: "Ouvrir dans le Navigateur",
     ui_btn_minimize: "Réduire dans la Barre des Tâches",
-    ui_btn_regenerate_token: "Régénérer le Jeton",
 
     notif_file_received_title: "Drop Bridge - Fichier reçu",
     notif_clipboard_title: "Drop Bridge - Presse-papiers",
     notif_copied: "Copié dans le presse-papiers :",
     notif_saved_in: "Enregistré dans",
+    notif_listening_on_fmt: "À l'écoute sur : {}",
 
     update_offline: "Impossible de vérifier les mises à jour (hors ligne)",
     update_latest_prefix: "Drop Bridge est à jour",
@@ -633,7 +647,6 @@ pub const FR_TRANSLATIONS: Translations = Translations {
     setup_pending: "En attente",
     setup_btn_install: "1. Télécharger et Installer le Raccourci Drop Bridge",
     setup_btn_connect: "2. Associer et Configurer ce PC",
-    setup_btn_download_file: "Télécharger directement le fichier .shortcut",
     setup_instructions_title: "Instructions :",
     setup_step1: "1. Touchez l'étape 1 pour télécharger et installer le raccourci Drop Bridge sur votre iPhone.",
     setup_step2: "2. Touchez l'étape 2 pour importer le jeton de sécurité et associer ce PC automatiquement.",
@@ -680,6 +693,9 @@ pub const DE_TRANSLATIONS: Translations = Translations {
     tray_browser: "🌐 Im Browser öffnen",
     tray_settings: "⚙️ Einstellungen",
     tray_autostart: "Mit Windows starten",
+    tray_autostart_linux: "Bei Anmeldung starten",
+    tray_network_interface: "🌐 Netzwerkschnittstelle",
+    tray_network_auto: "Auto (LAN + Tailscale)",
     tray_notifications: "Systembenachrichtigungen",
     tray_sound: "Ton beim Empfangen",
     tray_open_folder: "Ordner beim Empfangen öffnen",
@@ -694,20 +710,18 @@ pub const DE_TRANSLATIONS: Translations = Translations {
 
     ui_title: "Drop Bridge",
     ui_status_online: "● Online  -  Bereit zum Empfangen",
-    ui_host_prefix: "Host:",
     ui_scan_tip: "Mit der Handykamera scannen:",
     ui_footer_hint: "Für iOS-Kurzbefehl und jeden Webbrowser.",
     ui_btn_downloads: "Downloads öffnen",
     ui_btn_send_files: "Dateien senden...",
-    ui_btn_token: "Token kopieren",
     ui_btn_browser: "Im Browser öffnen",
     ui_btn_minimize: "In den Infobereich minimieren",
-    ui_btn_regenerate_token: "Token neu generieren",
 
     notif_file_received_title: "Drop Bridge - Datei empfangen",
     notif_clipboard_title: "Drop Bridge - Zwischenablage",
     notif_copied: "In Zwischenablage kopiert:",
     notif_saved_in: "Gespeichert in",
+    notif_listening_on_fmt: "Aktiv auf: {}",
 
     update_offline: "Updates konnten nicht geprüft werden (offline)",
     update_latest_prefix: "Drop Bridge ist auf dem neuesten Stand",
@@ -723,7 +737,6 @@ pub const DE_TRANSLATIONS: Translations = Translations {
     setup_pending: "Ausstehend",
     setup_btn_install: "1. Drop Bridge Kurzbefehl herunterladen & installieren",
     setup_btn_connect: "2. Diesen PC koppeln & konfigurieren",
-    setup_btn_download_file: ".shortcut-Datei direkt herunterladen",
     setup_instructions_title: "Anleitung:",
     setup_step1: "1. Tippe auf Schritt 1, um den Drop Bridge Kurzbefehl auf deinem iPhone zu installieren.",
     setup_step2: "2. Tippe auf Schritt 2, um den Token zu importieren und diesen PC automatisch zu koppeln.",
@@ -770,6 +783,9 @@ pub const IT_TRANSLATIONS: Translations = Translations {
     tray_browser: "🌐 Apri nel Browser",
     tray_settings: "⚙️ Impostazioni",
     tray_autostart: "Avvia con Windows",
+    tray_autostart_linux: "Avvia all'accesso",
+    tray_network_interface: "🌐 Interfaccia di rete",
+    tray_network_auto: "Auto (LAN + Tailscale)",
     tray_notifications: "Notifiche di Sistema",
     tray_sound: "Suono alla Ricezione",
     tray_open_folder: "Apri Cartella alla Ricezione",
@@ -784,20 +800,18 @@ pub const IT_TRANSLATIONS: Translations = Translations {
 
     ui_title: "Drop Bridge",
     ui_status_online: "● Online  -  Pronto a ricevere",
-    ui_host_prefix: "Host:",
     ui_scan_tip: "Scansiona con la fotocamera del telefono:",
     ui_footer_hint: "Compatibile con Comandi iOS e qualsiasi browser web.",
     ui_btn_downloads: "Apri Download",
     ui_btn_send_files: "Invia File...",
-    ui_btn_token: "Copia Token",
     ui_btn_browser: "Apri nel Browser",
     ui_btn_minimize: "Riduci nella Barra delle Applicazioni",
-    ui_btn_regenerate_token: "Rigenera Token",
 
     notif_file_received_title: "Drop Bridge - File ricevuto",
     notif_clipboard_title: "Drop Bridge - Appunti",
     notif_copied: "Copiato negli appunti:",
     notif_saved_in: "Salvato in",
+    notif_listening_on_fmt: "In ascolto su: {}",
 
     update_offline: "Impossibile controllare gli aggiornamenti (non in linea)",
     update_latest_prefix: "Drop Bridge è aggiornato",
@@ -813,7 +827,6 @@ pub const IT_TRANSLATIONS: Translations = Translations {
     setup_pending: "In attesa",
     setup_btn_install: "1. Scarica e Installa il Comando Drop Bridge",
     setup_btn_connect: "2. Collega e Configura questo PC",
-    setup_btn_download_file: "Scarica direttamente il file .shortcut",
     setup_instructions_title: "Istruzioni:",
     setup_step1: "1. Tocca il passaggio 1 per scaricare e installare il comando Drop Bridge sul tuo iPhone.",
     setup_step2: "2. Tocca il passaggio 2 per importare il token di sicurezza e collegare questo PC automaticamente.",
@@ -860,6 +873,9 @@ pub const JA_TRANSLATIONS: Translations = Translations {
     tray_browser: "🌐 ブラウザで開く",
     tray_settings: "⚙️ 設定",
     tray_autostart: "Windows 起動時に実行",
+    tray_autostart_linux: "ログイン時に起動",
+    tray_network_interface: "🌐 ネットワークインターフェース",
+    tray_network_auto: "自動 (LAN + Tailscale)",
     tray_notifications: "システム通知",
     tray_sound: "受信時にサウンド再生",
     tray_open_folder: "受信時にフォルダを開く",
@@ -874,20 +890,18 @@ pub const JA_TRANSLATIONS: Translations = Translations {
 
     ui_title: "Drop Bridge",
     ui_status_online: "● オンライン  -  受信待機中",
-    ui_host_prefix: "ホスト:",
     ui_scan_tip: "スマホのカメラでスキャン:",
     ui_footer_hint: "iOSショートカットとあらゆるWebブラウザに対応。",
     ui_btn_downloads: "ダウンロードを開く",
     ui_btn_send_files: "ファイルを送信...",
-    ui_btn_token: "トークンをコピー",
     ui_btn_browser: "ブラウザで開く",
     ui_btn_minimize: "トレイに最小化",
-    ui_btn_regenerate_token: "トークンを再生成",
 
     notif_file_received_title: "Drop Bridge - ファイルを受信しました",
     notif_clipboard_title: "Drop Bridge - クリップボード",
     notif_copied: "クリップボードにコピー:",
     notif_saved_in: "保存先:",
+    notif_listening_on_fmt: "待機中: {}",
 
     update_offline: "アップデートを確認できませんでした（オフライン）",
     update_latest_prefix: "Drop Bridge は最新バージョンです",
@@ -903,7 +917,6 @@ pub const JA_TRANSLATIONS: Translations = Translations {
     setup_pending: "保留中",
     setup_btn_install: "1. Drop Bridge ショートカットをダウンロード＆インストール",
     setup_btn_connect: "2. このPCと連携・設定する",
-    setup_btn_download_file: ".shortcut ファイルを直接ダウンロード",
     setup_instructions_title: "使用手順:",
     setup_step1: "1. ステップ1をタップして、iPhoneにDrop Bridgeショートカットをダウンロード＆インストールします。",
     setup_step2: "2. ステップ2をタップして、セキュリティトークンをインポートし、このPCと自動的に連携します。",
@@ -1011,11 +1024,15 @@ mod tests {
             let tr = t(lang);
             assert!(!tr.tray_open.is_empty());
             assert!(!tr.tray_regenerate_token.is_empty());
+            assert!(!tr.tray_autostart_linux.is_empty());
+            assert!(!tr.tray_network_interface.is_empty());
+            assert!(!tr.tray_network_auto.is_empty());
+            assert!(!tr.autostart_label().is_empty());
             assert!(!tr.token_regenerated.is_empty());
-            assert!(!tr.ui_btn_regenerate_token.is_empty());
             assert!(!tr.ui_btn_send_files.is_empty());
             assert!(!tr.ui_title.is_empty());
             assert!(!tr.notif_file_received_title.is_empty());
+            assert!(!tr.notif_listening_on_fmt.is_empty());
             assert!(!tr.update_offline.is_empty());
             assert!(!tr.setup_btn_install.is_empty());
             assert!(!tr.setup_btn_connect.is_empty());

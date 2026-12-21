@@ -61,7 +61,7 @@ pub mod win_ui {
 
     fn rgba_to_bgra(rgba: &[u8]) -> Vec<u8> {
         let mut bgra = Vec::with_capacity(rgba.len());
-        for chunk in rgba.chunks_exact(4) {
+        for chunk in rgba.as_chunks::<4>().0 {
             bgra.push(chunk[2]); // B
             bgra.push(chunk[1]); // G
             bgra.push(chunk[0]); // R
@@ -214,9 +214,9 @@ pub mod win_ui {
             };
 
             let autostart_label = if AutostartManager::is_enabled() {
-                format!("✓ {}", strings.tray_autostart)
+                format!("✓ {}", strings.autostart_label())
             } else {
-                format!("○ {}", strings.tray_autostart)
+                format!("○ {}", strings.autostart_label())
             };
 
             set_btn(BTN_OPEN_DOWNLOADS, strings.ui_btn_downloads);
@@ -554,9 +554,9 @@ pub mod win_ui {
 
                     // Button 5: Toggle Start with Windows
                     let autostart_label = if AutostartManager::is_enabled() {
-                        format!("✓ {}", strings.tray_autostart)
+                        format!("✓ {}", strings.autostart_label())
                     } else {
-                        format!("○ {}", strings.tray_autostart)
+                        format!("○ {}", strings.autostart_label())
                     };
                     let txt_autostart = OsStr::new(&autostart_label)
                         .encode_wide()
@@ -1172,9 +1172,9 @@ pub mod win_ui {
         ui.footer_label.set_text(strings.ui_footer_hint);
 
         let autostart_label = if AutostartManager::is_enabled() {
-            format!("✓ {}", strings.tray_autostart)
+            format!("✓ {}", strings.autostart_label())
         } else {
-            format!("○ {}", strings.tray_autostart)
+            format!("○ {}", strings.autostart_label())
         };
 
         ui.btn_downloads.set_label(strings.ui_btn_downloads);
