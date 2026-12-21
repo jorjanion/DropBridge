@@ -1,9 +1,11 @@
+use crate::config::AppConfig;
 use local_ip_address::local_ip;
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct DiscoveredPeer {
@@ -19,6 +21,7 @@ pub type PeerList = Arc<RwLock<Vec<DiscoveredPeer>>>;
 pub struct MdnsResponder {
     daemon: ServiceDaemon,
     service_fullname: String,
+    shared_self_fullname: Arc<RwLock<String>>,
     peers: PeerList,
 }
 
@@ -31,6 +34,59 @@ impl MdnsResponder {
 
     pub fn peers(&self) -> PeerList {
         self.peers.clone()
+    }
+
+    pub fn service_fullname(&self) -> &str {
+        &self.service_fullname
+    }
+
+    fn sanitize_device_name(device_name: &str) -> String {
+        let clean_name = sanitize_filename::sanitize(device_name);
+        if clean_name.is_empty() {
+            "PC".to_string()
+        } else {
+            clean_name
+        }
+    }
+
+    fn build_service_info(
+        device_name: &str,
+        port: u16,
+        ip: IpAddr,
+    ) -> Result<ServiceInfo, Box<dyn std::error::Error + Send + Sync>> {
+        let clean_name = Self::sanitize_device_name(device_name);
+        let instance_name = format!("DropBridge-{}", clean_name);
+        let host_name = format!("{}.local.", clean_name.to_lowercase().replace(' ', "-"));
+
+        let mut properties = HashMap::new();
+        properties.insert("version".to_string(), env!("CARGO_PKG_VERSION").to_string());
+        properties.insert("device_name".to_string(), device_name.to_string());
+        properties.insert("port".to_string(), port.to_string());
+
+        let service_info = ServiceInfo::new(
+            Self::SERVICE_TYPE,
+            &instance_name,
+            &host_name,
+            ip,
+            port,
+            properties,
+        )?;
+        Ok(service_info)
+    }
+
+    fn select_advertised_ip(lan_ips: &[IpAddr], fallback: Option<IpAddr>) -> Option<IpAddr> {
+        lan_ips
+            .iter()
+            .copied()
+            .find(|ip| !ip.is_loopback() && !ip.is_unspecified())
+            .or_else(|| fallback.filter(|ip| !ip.is_loopback() && !ip.is_unspecified()))
+    }
+
+    fn resolve_advertised_ip() -> Result<IpAddr, Box<dyn std::error::Error + Send + Sync>> {
+        let lan_ips = AppConfig::resolve_lan_ips();
+        let fallback = local_ip().ok();
+        Self::select_advertised_ip(&lan_ips, fallback)
+            .ok_or_else(|| "Unable to determine a non-loopback IP address for mDNS".into())
     }
 
     pub fn upsert_peer(peers: &PeerList, peer: DiscoveredPeer) {
@@ -48,56 +104,50 @@ impl MdnsResponder {
         guard.retain(|p| p.fullname != fullname);
     }
 
-    /// Starts advertising the DropBridge service on the local network and discovering peers
+    /// Starts advertising the DropBridge service using the best detected LAN IP (falling back to `local_ip()`).
     pub fn start(
         device_name: &str,
         port: u16,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let my_ip = Self::resolve_advertised_ip()?;
+        Self::start_with_ip(device_name, port, my_ip)
+    }
+
+    /// Starts advertising the DropBridge service on the specified IP address and discovering peers.
+    pub fn start_with_ip(
+        device_name: &str,
+        port: u16,
+        ip: IpAddr,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let daemon = ServiceDaemon::new()?;
-        let my_ip = local_ip()?;
-
-        let clean_name = sanitize_filename::sanitize(device_name);
-        let clean_name = if clean_name.is_empty() {
-            "PC".to_string()
-        } else {
-            clean_name
-        };
-
-        let instance_name = format!("DropBridge-{}", clean_name);
-        let host_name = format!("{}.local.", clean_name.to_lowercase().replace(' ', "-"));
-
-        let mut properties = HashMap::new();
-        properties.insert("version".to_string(), env!("CARGO_PKG_VERSION").to_string());
-        properties.insert("device_name".to_string(), device_name.to_string());
-        properties.insert("port".to_string(), port.to_string());
-
-        let service_info = ServiceInfo::new(
-            Self::SERVICE_TYPE,
-            &instance_name,
-            &host_name,
-            my_ip,
-            port,
-            properties,
-        )?;
+        let service_info = Self::build_service_info(device_name, port, ip)?;
 
         let fullname = service_info.get_fullname().to_string();
+        let host_name = service_info.get_hostname().to_string();
         daemon.register(service_info)?;
 
         info!(
             "mDNS Service registered: {} at {}:{} ({})",
-            fullname, my_ip, port, host_name
+            fullname, ip, port, host_name
         );
 
         let peers = Self::empty_peers();
+        let shared_self_fullname = Arc::new(RwLock::new(fullname.clone()));
         if let Ok(browse_rx) = daemon.browse(Self::SERVICE_TYPE) {
             let peers_bg = peers.clone();
-            let self_fullname = fullname.clone();
+            let self_fullname_bg = shared_self_fullname.clone();
             std::thread::spawn(move || {
                 while let Ok(event) = browse_rx.recv() {
                     match event {
                         ServiceEvent::ServiceResolved(resolved) => {
                             let resolved_fullname = resolved.get_fullname().to_string();
-                            if resolved_fullname == self_fullname {
+                            let is_self = {
+                                let guard = self_fullname_bg
+                                    .read()
+                                    .unwrap_or_else(|e| e.into_inner());
+                                resolved_fullname == *guard
+                            };
+                            if is_self {
                                 continue;
                             }
                             let ip_opt = resolved
@@ -148,16 +198,57 @@ impl MdnsResponder {
         Ok(Self {
             daemon,
             service_fullname: fullname,
+            shared_self_fullname,
             peers,
         })
     }
 
-    /// Stops advertising the service on shutdown
+    /// Unregisters the previous mDNS record and registers a new one with the updated IP/device/port.
+    pub fn refresh(
+        &mut self,
+        device_name: &str,
+        port: u16,
+        ip: IpAddr,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let service_info = Self::build_service_info(device_name, port, ip)?;
+        let new_fullname = service_info.get_fullname().to_string();
+        let host_name = service_info.get_hostname().to_string();
+
+        if let Err(e) = self.daemon.unregister(&self.service_fullname) {
+            warn!(
+                "Failed to unregister previous mDNS service {} during refresh: {}",
+                self.service_fullname, e
+            );
+        }
+
+        self.daemon.register(service_info)?;
+        self.service_fullname = new_fullname.clone();
+        {
+            let mut guard = self
+                .shared_self_fullname
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            *guard = new_fullname.clone();
+        }
+
+        info!(
+            "mDNS Service refreshed: {} at {}:{} ({})",
+            new_fullname, ip, port, host_name
+        );
+        Ok(())
+    }
+
+    /// Stops advertising the service and shuts down the mDNS daemon cleanly.
     pub fn stop(&self) {
         if let Err(e) = self.daemon.unregister(&self.service_fullname) {
             error!("Failed to unregister mDNS service: {}", e);
         } else {
             info!("mDNS Service unregistered successfully");
+        }
+        if let Err(e) = self.daemon.shutdown() {
+            warn!("Failed to shut down mDNS daemon cleanly: {}", e);
+        } else {
+            info!("mDNS daemon shut down cleanly");
         }
     }
 }
@@ -220,5 +311,46 @@ mod tests {
             assert_eq!(guard.len(), 1);
             assert_eq!(guard[0].device_name, "Laptop");
         }
+    }
+
+    #[test]
+    fn test_select_advertised_ip_prefers_lan_and_filters_loopback() {
+        let lan: IpAddr = "192.168.1.42".parse().unwrap();
+        let fallback: IpAddr = "10.0.0.5".parse().unwrap();
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        let unspecified: IpAddr = "0.0.0.0".parse().unwrap();
+
+        assert_eq!(
+            MdnsResponder::select_advertised_ip(&[loopback, unspecified, lan], Some(fallback)),
+            Some(lan)
+        );
+        assert_eq!(
+            MdnsResponder::select_advertised_ip(&[loopback], Some(fallback)),
+            Some(fallback)
+        );
+        assert_eq!(
+            MdnsResponder::select_advertised_ip(&[loopback, unspecified], Some(loopback)),
+            None
+        );
+        assert_eq!(MdnsResponder::select_advertised_ip(&[], None), None);
+    }
+
+    #[test]
+    fn test_build_service_info_sanitizes_name_and_sets_properties() {
+        let ip: IpAddr = "192.168.1.42".parse().unwrap();
+        let info = MdnsResponder::build_service_info("My PC", 53317, ip).unwrap();
+        assert_eq!(info.get_fullname(), "DropBridge-My PC._dropbridge._tcp.local.");
+        assert_eq!(info.get_hostname(), "my-pc.local.");
+        assert_eq!(info.get_port(), 53317);
+        assert_eq!(info.get_property_val_str("device_name"), Some("My PC"));
+        assert_eq!(info.get_property_val_str("port"), Some("53317"));
+        assert!(info.get_addresses().contains(&ip));
+
+        let fallback_info = MdnsResponder::build_service_info("   ", 53318, ip).unwrap();
+        assert_eq!(
+            fallback_info.get_fullname(),
+            "DropBridge-PC._dropbridge._tcp.local."
+        );
+        assert_eq!(fallback_info.get_hostname(), "pc.local.");
     }
 }
