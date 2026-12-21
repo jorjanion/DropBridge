@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="{{lang_code}}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Drop Bridge</title>
+    <link rel="stylesheet" href="/setup.css">
+</head>
+<body>
+    <div class="card">
+        <div class="lang-picker">
+            {{lang_links}}
+        </div>
+        <div class="header">
+            <div class="badge"><div class="dot"></div> {{badge_text}} &bull; v{{app_version}}</div>
+            <h1>Drop Bridge</h1>
+            <p class="subtitle">{{connection_prefix}} <strong>{{device_name}}</strong></p>
+        </div>
+
+        <div class="info-box">
+            <div class="info-row"><span class="info-label">{{label_version}}</span> <span class="info-val">v{{app_version}}</span></div>
+            <div class="info-row"><span class="info-label">{{label_mdns}}</span> <span class="info-val">{{target_host}}</span></div>
+            <div class="info-row"><span class="info-label">{{label_lan}}</span> <span class="info-val">{{effective_host}}:{{port}}</span></div>
+            <div class="info-row"><span class="info-label">{{label_security}}</span> <span class="info-val" id="auth-status-val">{{auth_status}}</span></div>
+        </div>
+
+        <div id="pair-banner" class="status-msg" style="display:none;margin-bottom:12px;text-align:center;" role="alert"></div>
+
+        {{endpoint_selector}}
+
+        <div class="tabs" role="tablist">
+            <button type="button" id="tab-web" class="{{tab_web_class}}" role="tab" aria-selected="{{tab_web_selected}}">{{tab_android}}</button>
+            <button type="button" id="tab-ios" class="{{tab_ios_class}}" role="tab" aria-selected="{{tab_ios_selected}}">{{tab_ios}}</button>
+        </div>
+
+        <div id="panel-web" style="{{panel_web_display}}">
+            <div class="token-box" style="{{token_box_display}}">
+                <label for="token-input" class="token-label">{{web_token_label}}</label>
+                <input type="password" id="token-input" class="token-input" placeholder="{{web_token_placeholder}}" autocomplete="off">
+                <div class="token-hint">{{web_auth_required}}</div>
+            </div>
+
+            <div class="web-section">
+                <div class="web-section-title">{{web_files_title}}</div>
+                <label for="file-input" class="dropzone" id="dropzone">
+                    {{web_drop_hint}}
+                    <input type="file" id="file-input" class="sr-only" multiple>
+                </label>
+                <div id="file-list" class="file-list"></div>
+                <div id="upload-progress-wrap" class="progress-wrap" style="display:none;">
+                    <div class="progress-track"><div id="upload-progress-bar" class="progress-bar"></div></div>
+                    <span id="upload-progress-text">0%</span>
+                </div>
+                <button type="button" id="btn-send-files" class="btn btn-primary" style="margin-bottom:0;">{{web_send_files}}</button>
+                <div id="upload-status" class="status-msg" role="status" aria-live="polite"></div>
+            </div>
+
+            <div class="web-section" id="shared-files-section">
+                <div class="section-header">
+                    <div class="web-section-title">{{web_download_title}}</div>
+                    <button type="button" id="btn-refresh-shared" class="btn-mini">{{web_refresh_btn}}</button>
+                </div>
+                <div id="shared-files-list" class="file-list"></div>
+                <div id="shared-files-empty" class="shared-empty">{{web_download_empty}}</div>
+                <div id="shared-status" class="status-msg" role="status" aria-live="polite"></div>
+            </div>
+
+            <div class="web-section">
+                <div class="web-section-title">{{web_clipboard_title}}</div>
+                <textarea id="clipboard-text" class="textarea" rows="3" placeholder="{{web_clipboard_placeholder}}"></textarea>
+                <div class="btn-row">
+                    <button type="button" id="btn-send-text" class="btn btn-primary">{{web_send_text}}</button>
+                    <button type="button" id="btn-get-clipboard" class="btn btn-secondary">{{web_get_clipboard}}</button>
+                </div>
+                <div id="clipboard-status" class="status-msg" role="status" aria-live="polite"></div>
+                <div id="clipboard-image-preview" style="display:none;"></div>
+            </div>
+
+            <div class="web-section" id="peers-section" style="display:none;">
+                <div class="web-section-title">{{web_peers_title}}</div>
+                <div id="peers-list" class="file-list"></div>
+            </div>
+        </div>
+
+        <div id="panel-ios" style="{{panel_ios_display}}">
+            <a href="{{shortcut_install_url}}" class="btn btn-primary">
+                {{btn_install}}
+            </a>
+
+            <a href="#" id="btn-ios-connect" class="btn btn-secondary">
+                {{btn_connect}}
+            </a>
+            <div id="ios-auth-status" class="status-msg" role="status" aria-live="polite"></div>
+
+            <div class="instructions">
+                <strong>{{instructions_title}}</strong><br>
+                {{step1}}<br>
+                {{step2}}<br>
+                {{step3}}
+            </div>
+        </div>
+    </div>
+    <script id="setup-data" type="application/json">{{setup_data_json}}</script>
+    <script src="/setup.js" defer></script>
+</body>
+</html>

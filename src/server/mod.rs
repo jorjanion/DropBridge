@@ -129,6 +129,8 @@ pub fn create_router(state: AppState) -> Router {
         .route("/", get(routes_setup::root_redirect_handler))
         .route("/api/v1/ping", get(routes_ping::ping_handler))
         .route("/setup", get(routes_setup::setup_page_handler))
+        .route("/setup.css", get(routes_setup::setup_css_handler))
+        .route("/setup.js", get(routes_setup::setup_js_handler))
         .route("/api/v1/pair/redeem", post(routes_setup::redeem_pairing_handler))
         .route(
             "/api/v1/shared/download/{ticket}",
