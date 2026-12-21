@@ -2,6 +2,7 @@ use crate::i18n::Language;
 use directories::ProjectDirs;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -35,7 +36,10 @@ fn default_false() -> bool {
 pub struct DeviceToken {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token_hash: String,
     pub created_at_unix: u64,
 }
 
@@ -86,6 +90,12 @@ impl AppConfig {
         let mut rng = rand::rng();
         rng.fill_bytes(&mut bytes);
         hex::encode(bytes)
+    }
+
+    /// Computes a lowercase hex-encoded SHA-256 digest of a raw token
+    pub fn hash_token(raw_token: &str) -> String {
+        let digest = Sha256::digest(raw_token.as_bytes());
+        hex::encode(digest)
     }
 
     /// Determines the default download directory: ~/Downloads/DropBridge
@@ -306,9 +316,16 @@ impl AppConfig {
         if !self.token.is_empty() && crate::auth::constant_time_eq(candidate, &self.token) {
             return true;
         }
-        self.device_tokens
-            .iter()
-            .any(|dt| !dt.token.is_empty() && crate::auth::constant_time_eq(candidate, &dt.token))
+        let candidate_hash = Self::hash_token(candidate);
+        self.device_tokens.iter().any(|dt| {
+            if !dt.token_hash.is_empty() {
+                crate::auth::constant_time_eq(&candidate_hash, &dt.token_hash)
+            } else if !dt.token.is_empty() {
+                crate::auth::constant_time_eq(candidate, &dt.token)
+            } else {
+                false
+            }
+        })
     }
 
     /// Issues and stores a new persistent API token for a paired device, capping total stored devices
@@ -335,14 +352,20 @@ impl AppConfig {
             self.device_tokens.drain(0..remove_count);
         }
 
-        let entry = DeviceToken {
+        let raw_token = Self::generate_token();
+        let token_hash = Self::hash_token(&raw_token);
+        let stored_entry = DeviceToken {
             id: hex::encode(id_bytes),
             label: safe_label,
-            token: Self::generate_token(),
+            token: String::new(),
+            token_hash,
             created_at_unix,
         };
-        self.device_tokens.push(entry.clone());
-        entry
+        self.device_tokens.push(stored_entry.clone());
+
+        let mut returned_entry = stored_entry;
+        returned_entry.token = raw_token;
+        returned_entry
     }
 
     /// Rotates the master API token and revokes all previously paired device tokens
@@ -1060,6 +1083,70 @@ mod tests {
         assert!(config.is_valid_api_token(&new_master));
         assert!(!config.is_valid_api_token("master-token-abc"));
         assert!(!config.is_valid_api_token(&issued.token));
+    }
+
+    #[test]
+    fn test_device_token_stored_hashed_and_not_serialized_in_plaintext() {
+        let mut config = AppConfig {
+            device_name: "TestPC".to_string(),
+            port: 53317,
+            token: "master-token".to_string(),
+            device_tokens: Vec::new(),
+            download_dir: PathBuf::from("./downloads"),
+            auto_update: false,
+            autostart: false,
+            shortcut_url: None,
+            notifications_enabled: true,
+            play_sound: true,
+            open_folder_on_receive: false,
+            clipboard_sync: true,
+            language: Language::En,
+            custom_host: None,
+            bind_addresses: Vec::new(),
+            runtime_bind_override: None,
+            config_path: None,
+        };
+
+        let issued = config.issue_device_token("iPad Pro");
+        let expected_hash = AppConfig::hash_token(&issued.token);
+        assert_eq!(issued.token_hash, expected_hash);
+        assert_eq!(config.device_tokens[0].token, "");
+        assert_eq!(config.device_tokens[0].token_hash, expected_hash);
+
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(!json.contains(&issued.token));
+        assert!(json.contains(&expected_hash));
+
+        let reloaded: AppConfig = serde_json::from_str(&json).unwrap();
+        assert!(reloaded.is_valid_api_token(&issued.token));
+        assert!(!reloaded.is_valid_api_token(&expected_hash));
+        assert!(!reloaded.is_valid_api_token("wrong-device-token"));
+    }
+
+    #[test]
+    fn test_legacy_plaintext_device_token_backwards_compatibility() {
+        let legacy_json = r#"{
+            "device_name": "LegacyPC",
+            "port": 53317,
+            "token": "master-token",
+            "device_tokens": [
+                {
+                    "id": "0123456789abcdef",
+                    "label": "Old Phone",
+                    "token": "legacy-plaintext-device-token",
+                    "created_at_unix": 1700000000
+                }
+            ],
+            "download_dir": "./downloads",
+            "auto_update": true,
+            "autostart": false
+        }"#;
+
+        let config: AppConfig = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(config.device_tokens.len(), 1);
+        assert!(config.device_tokens[0].token_hash.is_empty());
+        assert!(config.is_valid_api_token("legacy-plaintext-device-token"));
+        assert!(!config.is_valid_api_token("other-token"));
     }
 
     fn make_temp_test_dir(label: &str) -> PathBuf {
