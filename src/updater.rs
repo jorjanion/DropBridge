@@ -3,6 +3,7 @@ use crate::i18n::Language;
 use crate::notification::NotificationManager;
 use semver::Version;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,7 +11,10 @@ use tracing::{error, info, warn};
 
 const REPO_OWNER: &str = "jorjanion";
 const REPO_NAME: &str = "DropBridge";
-const USER_AGENT: &str = "DropBridge-Updater/0.1.0";
+const USER_AGENT: &str = concat!("DropBridge-Updater/", env!("CARGO_PKG_VERSION"));
+const ALLOWED_DOWNLOAD_PREFIX: &str =
+    "https://github.com/jorjanion/DropBridge/releases/download/";
+const SHA256SUMS_ASSET_NAME: &str = "SHA256SUMS.txt";
 const IDLE_RESTART_SECS: u64 = 300; // 5 minutes
 
 static LAST_ACTIVITY_EPOCH_SECS: AtomicU64 = AtomicU64::new(0);
@@ -92,90 +96,81 @@ impl AutoUpdater {
         }
     }
 
-    /// Queries the latest GitHub release via GitHub API, with fallback to gh CLI
+    /// Returns true only for HTTPS download URLs pointing to this repository's GitHub Releases
+    pub fn is_allowed_download_url(url: &str) -> bool {
+        url.starts_with(ALLOWED_DOWNLOAD_PREFIX)
+            && url.len() > ALLOWED_DOWNLOAD_PREFIX.len()
+            && !url.contains("..")
+            && !url.chars().any(char::is_whitespace)
+    }
+
+    /// Parses a SHA256SUMS.txt payload and returns the lowercase hex digest for `asset_name`
+    pub fn parse_sha256sums(content: &str, asset_name: &str) -> Option<String> {
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((hash, rest)) = trimmed.split_once(char::is_whitespace) else {
+                continue;
+            };
+            let hash = hash.trim().to_ascii_lowercase();
+            if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                continue;
+            }
+            let name = rest.trim_start();
+            let name = name.strip_prefix('*').unwrap_or(name);
+            let name = name.strip_prefix("./").unwrap_or(name);
+            if name == asset_name {
+                return Some(hash);
+            }
+        }
+        None
+    }
+
+    /// Verifies that `bytes` matches the expected SHA-256 hex digest using constant-time comparison
+    pub fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<(), String> {
+        let expected = expected_hex.trim().to_ascii_lowercase();
+        if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Invalid SHA-256 digest format in SHA256SUMS.txt".to_string());
+        }
+        let actual = hex::encode(Sha256::digest(bytes));
+        if crate::auth::constant_time_eq(&actual, &expected) {
+            Ok(())
+        } else {
+            Err(format!(
+                "SHA-256 checksum mismatch (expected {}, got {})",
+                expected, actual
+            ))
+        }
+    }
+
+    /// Queries the latest GitHub release via GitHub API
     pub async fn fetch_latest_release() -> Result<GitHubRelease, String> {
         let url = format!(
             "https://api.github.com/repos/{}/{}/releases/latest",
             REPO_OWNER, REPO_NAME
         );
 
-        let client_res = reqwest::Client::builder()
+        let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .timeout(std::time::Duration::from_secs(10))
-            .build();
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
-        if let Ok(client) = client_res {
-            if let Ok(resp) = client.get(&url).send().await {
-                if resp.status().is_success() {
-                    if let Ok(release) = resp.json::<GitHubRelease>().await {
-                        return Ok(release);
-                    }
-                }
-            }
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Failed to query GitHub releases API: {}", e))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("GitHub releases API returned HTTP {}", resp.status()));
         }
 
-        // Fallback: query via gh CLI if installed
-        Self::fetch_latest_release_via_gh_cli().await
-    }
-
-    /// Queries the latest GitHub release using the local GitHub CLI (gh)
-    pub async fn fetch_latest_release_via_gh_cli() -> Result<GitHubRelease, String> {
-        let repo_arg = format!("{}/{}", REPO_OWNER, REPO_NAME);
-        let output = tokio::task::spawn_blocking(move || {
-            #[cfg(windows)]
-            use std::os::windows::process::CommandExt;
-            #[cfg(windows)]
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-            let mut cmd = std::process::Command::new("gh");
-            #[cfg(windows)]
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            cmd.args(["release", "view", "--repo", &repo_arg, "--json", "tagName,name,assets,url"])
-                .output()
-        })
-        .await
-        .map_err(|e| format!("gh task join error: {}", e))?
-        .map_err(|e| format!("Failed to execute gh CLI: {}", e))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("gh CLI returned error: {}", stderr.trim()));
-        }
-
-        #[derive(Deserialize)]
-        struct GhCliRelease {
-            #[serde(rename = "tagName")]
-            tag_name: String,
-            name: Option<String>,
-            url: Option<String>,
-            assets: Vec<GhCliAsset>,
-        }
-
-        #[derive(Deserialize)]
-        struct GhCliAsset {
-            name: String,
-            url: String,
-            size: Option<u64>,
-        }
-
-        let cli_rel: GhCliRelease = serde_json::from_slice(&output.stdout)
-            .map_err(|e| format!("Failed to parse gh CLI JSON: {}", e))?;
-
-        Ok(GitHubRelease {
-            tag_name: cli_rel.tag_name,
-            name: cli_rel.name,
-            html_url: cli_rel.url.unwrap_or_default(),
-            body: None,
-            assets: cli_rel
-                .assets
-                .into_iter()
-                .map(|a| GitHubAsset {
-                    name: a.name,
-                    browser_download_url: a.url,
-                    size: a.size.unwrap_or(0),
-                })
-                .collect(),
-        })
+        resp.json::<GitHubRelease>()
+            .await
+            .map_err(|e| format!("Failed to parse GitHub release JSON: {}", e))
     }
 
     /// Checks for updates and performs hot-swap replacement if a newer version exists
@@ -257,7 +252,25 @@ impl AutoUpdater {
 
         if let Some(asset) = target_asset {
             info!("Found downloadable asset: {}", asset.name);
-            match Self::download_and_apply(&asset.browser_download_url).await {
+            let Some(checksums_asset) = release
+                .assets
+                .iter()
+                .find(|a| a.name == SHA256SUMS_ASSET_NAME)
+            else {
+                error!(
+                    "Release {} is missing {}; aborting update for security",
+                    release.tag_name, SHA256SUMS_ASSET_NAME
+                );
+                return;
+            };
+
+            match Self::download_and_apply(
+                &asset.name,
+                &asset.browser_download_url,
+                &checksums_asset.browser_download_url,
+            )
+            .await
+            {
                 Ok(_) => {
                     UPDATE_PENDING_RESTART.store(true, Ordering::SeqCst);
                     info!(
@@ -280,8 +293,67 @@ impl AutoUpdater {
         }
     }
 
-    /// Downloads and replaces the executable in-place
-    async fn download_and_apply(download_url: &str) -> Result<(), String> {
+    #[cfg(not(windows))]
+    fn extract_binary_from_tar_gz(archive_bytes: &[u8], binary_name: &str) -> Result<Vec<u8>, String> {
+        use flate2::read::GzDecoder;
+        use std::io::Read;
+
+        let decoder = GzDecoder::new(archive_bytes);
+        let mut archive = tar::Archive::new(decoder);
+        let entries = archive
+            .entries()
+            .map_err(|e| format!("Failed to read tar.gz archive entries: {}", e))?;
+
+        for entry_res in entries {
+            let mut entry =
+                entry_res.map_err(|e| format!("Failed to read tar.gz archive entry: {}", e))?;
+            if !entry.header().entry_type().is_file() {
+                continue;
+            }
+            let path = entry
+                .path()
+                .map_err(|e| format!("Failed to read archive entry path: {}", e))?;
+            let matches = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == binary_name);
+            if matches {
+                let mut binary_bytes = Vec::new();
+                entry
+                    .read_to_end(&mut binary_bytes)
+                    .map_err(|e| format!("Failed to extract {} from archive: {}", binary_name, e))?;
+                if binary_bytes.is_empty() {
+                    return Err(format!(
+                        "Extracted {} binary from archive was empty",
+                        binary_name
+                    ));
+                }
+                return Ok(binary_bytes);
+            }
+        }
+
+        Err(format!(
+            "Binary '{}' not found in downloaded tar.gz archive",
+            binary_name
+        ))
+    }
+
+    /// Downloads, verifies SHA-256 checksum, and replaces the executable in-place
+    async fn download_and_apply(
+        asset_name: &str,
+        download_url: &str,
+        checksums_url: &str,
+    ) -> Result<(), String> {
+        if !Self::is_allowed_download_url(download_url) {
+            return Err(format!("Blocked disallowed asset download URL: {}", download_url));
+        }
+        if !Self::is_allowed_download_url(checksums_url) {
+            return Err(format!(
+                "Blocked disallowed checksums download URL: {}",
+                checksums_url
+            ));
+        }
+
         #[cfg(windows)]
         let current_exe = std::env::current_exe()
             .map_err(|e| format!("Failed to get current executable path: {}", e))?;
@@ -308,6 +380,32 @@ impl AutoUpdater {
             .build()
             .map_err(|e| e.to_string())?;
 
+        let checksums_resp = client
+            .get(checksums_url)
+            .send()
+            .await
+            .map_err(|e| format!("Failed to download {}: {}", SHA256SUMS_ASSET_NAME, e))?;
+
+        if !checksums_resp.status().is_success() {
+            return Err(format!(
+                "{} download returned HTTP {}",
+                SHA256SUMS_ASSET_NAME,
+                checksums_resp.status()
+            ));
+        }
+
+        let checksums_text = checksums_resp
+            .text()
+            .await
+            .map_err(|e| format!("Failed to read {}: {}", SHA256SUMS_ASSET_NAME, e))?;
+
+        let expected_sha256 = Self::parse_sha256sums(&checksums_text, asset_name).ok_or_else(|| {
+            format!(
+                "{} does not contain a checksum entry for {}",
+                SHA256SUMS_ASSET_NAME, asset_name
+            )
+        })?;
+
         let resp = client
             .get(download_url)
             .send()
@@ -327,6 +425,18 @@ impl AutoUpdater {
             return Err("Downloaded update payload was empty".to_string());
         }
 
+        Self::verify_sha256(&bytes, &expected_sha256)?;
+
+        #[cfg(not(windows))]
+        let payload_bytes: Vec<u8> = if asset_name.ends_with(".tar.gz") {
+            Self::extract_binary_from_tar_gz(&bytes, "drop-bridge")?
+        } else {
+            bytes.to_vec()
+        };
+
+        #[cfg(windows)]
+        let payload_bytes: &[u8] = &bytes;
+
         let ext = current_exe
             .extension()
             .and_then(|s| s.to_str())
@@ -337,7 +447,7 @@ impl AutoUpdater {
             format!("drop-bridge.new.{}", ext)
         };
         let new_exe_temp = parent_dir.join(new_temp_name);
-        std::fs::write(&new_exe_temp, &bytes)
+        std::fs::write(&new_exe_temp, payload_bytes)
             .map_err(|e| format!("Failed to write downloaded update file: {}", e))?;
 
         #[cfg(not(windows))]
@@ -464,5 +574,66 @@ mod tests {
         AutoUpdater::record_activity();
         assert!(!AutoUpdater::is_idle_for(300));
         assert!(AutoUpdater::is_idle_for(0));
+    }
+
+    #[test]
+    fn test_is_allowed_download_url() {
+        assert!(AutoUpdater::is_allowed_download_url(
+            "https://github.com/jorjanion/DropBridge/releases/download/v1.6.0/drop-bridge-windows-x64.exe"
+        ));
+        assert!(AutoUpdater::is_allowed_download_url(
+            "https://github.com/jorjanion/DropBridge/releases/download/v1.6.0/SHA256SUMS.txt"
+        ));
+        assert!(!AutoUpdater::is_allowed_download_url(
+            "https://github.com/jorjanion/DropBridge/releases/download/"
+        ));
+        assert!(!AutoUpdater::is_allowed_download_url(
+            "http://github.com/jorjanion/DropBridge/releases/download/v1.6.0/drop-bridge.exe"
+        ));
+        assert!(!AutoUpdater::is_allowed_download_url(
+            "https://evil.example.com/jorjanion/DropBridge/releases/download/v1.6.0/drop-bridge.exe"
+        ));
+        assert!(!AutoUpdater::is_allowed_download_url(
+            "https://github.com/other/DropBridge/releases/download/v1.6.0/drop-bridge.exe"
+        ));
+        assert!(!AutoUpdater::is_allowed_download_url(
+            "https://github.com/jorjanion/DropBridge/releases/download/v1.6.0/../evil.exe"
+        ));
+    }
+
+    #[test]
+    fn test_parse_sha256sums() {
+        let hash_win = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let hash_lin = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+        let content = format!(
+            "# comment line\n\n{hash_win}  drop-bridge-windows-x64.exe\n{hash_lin} *drop-bridge-linux-x64.tar.gz\n"
+        );
+
+        assert_eq!(
+            AutoUpdater::parse_sha256sums(&content, "drop-bridge-windows-x64.exe"),
+            Some(hash_win.to_string())
+        );
+        assert_eq!(
+            AutoUpdater::parse_sha256sums(&content, "drop-bridge-linux-x64.tar.gz"),
+            Some(hash_lin.to_ascii_lowercase())
+        );
+        assert_eq!(
+            AutoUpdater::parse_sha256sums(&content, "missing.bin"),
+            None
+        );
+        assert_eq!(
+            AutoUpdater::parse_sha256sums("not-a-hash  drop-bridge-windows-x64.exe", "drop-bridge-windows-x64.exe"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_verify_sha256() {
+        let data = b"hello dropbridge";
+        let expected = hex::encode(Sha256::digest(data));
+        assert!(AutoUpdater::verify_sha256(data, &expected).is_ok());
+        assert!(AutoUpdater::verify_sha256(data, &expected.to_ascii_uppercase()).is_ok());
+        assert!(AutoUpdater::verify_sha256(b"tampered", &expected).is_err());
+        assert!(AutoUpdater::verify_sha256(data, "short").is_err());
     }
 }

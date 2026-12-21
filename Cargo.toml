@@ -52,6 +52,8 @@ windows-sys = { version = "0.59", features = [
 
 [target.'cfg(not(windows))'.dependencies]
 notify-rust = "4.11"
+flate2 = "1.1"
+tar = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
