@@ -72,7 +72,11 @@ Instead of requiring an App Store download or sending your personal files throug
 Setting up Drop Bridge takes less than a minute.
 
 ### 1. Download & Launch on PC / Linux
-* **Windows**: Download `drop-bridge-windows-x64.exe` from the latest [GitHub Releases](https://github.com/jorjanion/DropBridge/releases/latest) and double-click to start.
+* **Windows (Winget)**:
+  ```powershell
+  winget install jorjanion.DropBridge
+  ```
+* **Windows (Manual)**: Download `drop-bridge-windows-x64.exe` from the latest [GitHub Releases](https://github.com/jorjanion/DropBridge/releases/latest) and double-click to start.
 * **Linux**: Download `DropBridge-x86_64.AppImage` (or `drop-bridge-linux-x64.tar.gz`), make it executable (`chmod +x DropBridge-x86_64.AppImage`), and launch it.
 * Drop Bridge runs silently in your system tray and opens the pairing window with a QR code.
 
@@ -206,6 +210,10 @@ If you run into an issue or have an idea to improve Drop Bridge:
 5. Provide a brief summary of what your PR introduces. We review and merge PRs actively!
 
 ---
+
+## Privacy
+
+Drop Bridge runs entirely on your local network with no cloud relay or telemetry. See [PRIVACY.md](PRIVACY.md) for details on local configuration, tokens, and optional updates.
 
 ## License
 
